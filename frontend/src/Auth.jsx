@@ -39,8 +39,8 @@ export default function Auth({ onLogin, onSignup }) {
       return;
     }
 
-    if (mode === "signup" && password.length < 6) {
-      setError("Password must contain at least 6 characters.");
+    if (mode === "signup" && password.length < 8) {
+      setError("Password must contain at least 8 characters.");
       return;
     }
 
@@ -72,57 +72,7 @@ export default function Auth({ onLogin, onSignup }) {
 
   async function handlePasswordReset(e) {
     e.preventDefault();
-    setError("");
-    setSuccess("");
-
-    if (!email.trim() || !newPassword || !confirmPassword) {
-      setError("Please fill in all fields.");
-      return;
-    }
-
-    if (newPassword.length < 8) {
-      setError("Password must contain at least 8 characters.");
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const response = await fetch(
-        "http://localhost:5001/api/auth/dev-reset-password",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            email: email.trim().toLowerCase(),
-            newPassword,
-          }),
-        }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || "Password reset failed.");
-      }
-
-      setSuccess("Password reset successfully! You can now log in.");
-      setNewPassword("");
-      setConfirmPassword("");
-      setPassword("");
-      setMode("login");
-    } catch (err) {
-      setError(err.message || "Unable to reset password.");
-    } finally {
-      setLoading(false);
-    }
+    setError("Password reset is not configured yet. Please contact the application administrator.");
   }
 
   function changeMode(nextMode) {

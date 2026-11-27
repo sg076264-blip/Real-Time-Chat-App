@@ -1,0 +1,124 @@
+diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+index f5e71c5..733694c 100644
+--- a/frontend/src/App.jsx
++++ b/frontend/src/App.jsx
+@@ -1,5 +1,3 @@
+-
+-
+ import Auth from "./Auth";
+ import { socket } from "./socket";
+ import Logo from "./components/Logo";
+@@ -159,6 +157,7 @@ export default function App() {
+   const [onlineUserIds, setOnlineUserIds] = useState([]);
+   const [typingUserIds, setTypingUserIds] = useState([]);
+   const typingTimeoutRef = useRef(null);
++  const messagesAreaRef = useRef(null);
+ 
+   // Room UI state
+   const [roomsLoading, setRoomsLoading] = useState(false);
+@@ -752,23 +751,23 @@ export default function App() {
+     function handlePrivateMessageHistory(payload = {}) {
+       if (String(payload?.conversationId) !== conversationId) return;
+ 
+-      const history = payload.messages || [];
+-
+-      const formatted = history.map((message) =>
+-        formatSocketMessage(message, currentUser)
+-      );
++      const history = Array.isArray(payload.messages)
++        ? payload.messages
++        : [];
+ 
+-      setMessages((prev) => {
+-        const byId = new Map();
++      const byId = new Map();
++      history.forEach((message) => {
++        const formattedMessage = formatSocketMessage(message, currentUser);
++        byId.set(String(formattedMessage.id), formattedMessage);
++      });
+ 
+-        [...formatted, ...prev].forEach((message) => {
+-          byId.set(String(message.id), message);
+-        });
++      // The server history is the source of truth for this conversation.
++      // Do not merge messages left over from the previously selected chat.
++      const orderedHistory = [...byId.values()].sort(
++        (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
++      );
+ 
+-        return [...byId.values()].sort(
+-          (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+-        );
+-      });
++      setMessages(orderedHistory);
+     }
+ 
+     function handleNewPrivateMessage(message) {
+@@ -844,7 +843,7 @@ export default function App() {
+         handlePrivateMessageError
+       );
+     };
+-  }, [currentUser, activeChatType, selectedConversation?._id]);
++  }, [currentUser, activeChatType, selectedConversation]);
+ 
+   // Group typing indicators
+   useEffect(() => {
+@@ -880,6 +879,22 @@ export default function App() {
+       setTypingUserIds([]);
+     };
+   }, [currentUser, activeChatType, selectedRoom?._id]);
++  // Always show the newest message after history or a live message is rendered.
++  useEffect(() => {
++    const container = messagesAreaRef.current;
++    if (!container) return;
++
++    const frameId = window.requestAnimationFrame(() => {
++      container.scrollTop = container.scrollHeight;
++    });
++
++    return () => window.cancelAnimationFrame(frameId);
++  }, [
++    messages,
++    activeChatType,
++    selectedConversation?._id,
++    selectedRoom?._id,
++  ]);
+ 
+   // Room membership action
+   async function handleMembershipAction() {
+@@ -1805,6 +1820,7 @@ export default function App() {
+ 
+             {detailLoading && activeChatType === "room" ? (
+               <section
++                ref={messagesAreaRef}
+                 className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
+               >
+                 <div className="empty-search">
+@@ -1813,8 +1829,10 @@ export default function App() {
+               </section>
+             ) : activeChatType === "private" && selectedConversation ? (
+               <section
++  ref={messagesAreaRef}
+                 className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
+-              >
++  id="messages-container"
++>
+                 <div className="date-divider">
+                   <span />
+                   <p>PRIVATE CONVERSATION</p>
+@@ -1872,6 +1890,7 @@ export default function App() {
+               </section>
+             ) : selectedRoom && activeChatType === "room" ? (
+               <section
++                ref={messagesAreaRef}
+                 className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
+               >
+                 <div className="message-intro">
+@@ -1985,6 +2004,7 @@ export default function App() {
+               </section>
+             ) : (
+               <section
++                ref={messagesAreaRef}
+                 className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
+               >
+                 <div className="message-intro">

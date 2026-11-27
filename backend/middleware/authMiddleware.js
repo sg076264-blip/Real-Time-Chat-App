@@ -1,35 +1,38 @@
 const jwt = require("jsonwebtoken");
 
 const protect = (req, res, next) => {
-  try {
-    const authHeader = req.headers.authorization;
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    return res.status(503).json({
+      success: false,
+      message: "Authentication is not configured",
+    });
+  }
 
-    // Check token
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "Not authorized. No token provided."
-      });
-    }
+  const authHeader = req.headers.authorization || "";
+  const [scheme, token] = authHeader.split(" ");
 
-    // Extract token
-    const token = authHeader.split(" ")[1];
-
-    // Verify token
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_SECRET
-    );
-
-    // Attach user ID to request
-    req.user = decoded;
-
-    next();
-
-  } catch (error) {
+  if (scheme !== "Bearer" || !token) {
     return res.status(401).json({
       success: false,
-      message: "Invalid or expired token"
+      message: "Not authorized. No token provided.",
+    });
+  }
+
+  try {
+    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
+    if (!decoded?.id) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid authentication token",
+      });
+    }
+    req.user = decoded;
+    return next();
+  } catch {
+    return res.status(401).json({
+      success: false,
+      message: "Invalid or expired token",
     });
   }
 };

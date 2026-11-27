@@ -1,5 +1,3 @@
-
-
 import Auth from "./Auth";
 import { socket } from "./socket";
 import Logo from "./components/Logo";
@@ -33,7 +31,7 @@ import {
   Settings,
   Home,
   Plus,
-  MoreHorizontal,
+  ChevronDown,
   Paperclip,
   Smile,
   Send,
@@ -42,6 +40,7 @@ import {
   Moon,
   CheckCheck,
   Image,
+  MoreHorizontal,
 } from "lucide-react";
 
 function formatSocketMessage(message, currentUser) {
@@ -59,6 +58,10 @@ function formatSocketMessage(message, currentUser) {
       minute: "2-digit",
     }),
     createdAt,
+    edited: Boolean(message?.editedAt),
+    deletedForEveryone: Boolean(message?.deletedForEveryone),
+    deletedFor: (message?.deletedFor || []).map((id) => String(id?._id || id)),
+    isPinned: Boolean(message?.isPinned),
   };
 }
 
@@ -136,6 +139,9 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState([]);
+  const pinnedMessages = useMemo(() => messages.filter((message) => message.isPinned && !message.deletedForEveryone), [messages]);
+  const topPinnedMessage = pinnedMessages.length ? pinnedMessages[pinnedMessages.length - 1] : null;
+  const [openMessageMenuId, setOpenMessageMenuId] = useState(null);
   const [showDetails, setShowDetails] = useState(true);
 
   // Group chat state
@@ -158,7 +164,9 @@ export default function App() {
   const [socketConnected, setSocketConnected] = useState(socket.connected);
   const [onlineUserIds, setOnlineUserIds] = useState([]);
   const [typingUserIds, setTypingUserIds] = useState([]);
+  const [privateTypingUserIds, setPrivateTypingUserIds] = useState([]);
   const typingTimeoutRef = useRef(null);
+  const messagesAreaRef = useRef(null);
 
   // Room UI state
   const [roomsLoading, setRoomsLoading] = useState(false);
@@ -515,6 +523,7 @@ export default function App() {
     setMessages([]);
     setDraft("");
     setTypingUserIds([]);
+    setPrivateTypingUserIds([]);
     setRoomError("");
     setEnteringMessageId(null);
     setActiveNav("Messages");
@@ -752,23 +761,23 @@ export default function App() {
     function handlePrivateMessageHistory(payload = {}) {
       if (String(payload?.conversationId) !== conversationId) return;
 
-      const history = payload.messages || [];
+      const history = Array.isArray(payload.messages)
+        ? payload.messages
+        : [];
 
-      const formatted = history.map((message) =>
-        formatSocketMessage(message, currentUser)
+      const byId = new Map();
+      history.forEach((message) => {
+        const formattedMessage = formatSocketMessage(message, currentUser);
+        byId.set(String(formattedMessage.id), formattedMessage);
+      });
+
+      // The server history is the source of truth for this conversation.
+      // Do not merge messages left over from the previously selected chat.
+      const orderedHistory = [...byId.values()].sort(
+        (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
       );
 
-      setMessages((prev) => {
-        const byId = new Map();
-
-        [...formatted, ...prev].forEach((message) => {
-          byId.set(String(message.id), message);
-        });
-
-        return [...byId.values()].sort(
-          (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
-        );
-      });
+      setMessages(orderedHistory);
     }
 
     function handleNewPrivateMessage(message) {
@@ -844,7 +853,7 @@ export default function App() {
         handlePrivateMessageError
       );
     };
-  }, [currentUser, activeChatType, selectedConversation?._id]);
+  }, [currentUser, activeChatType, selectedConversation]);
 
   // Group typing indicators
   useEffect(() => {
@@ -880,6 +889,64 @@ export default function App() {
       setTypingUserIds([]);
     };
   }, [currentUser, activeChatType, selectedRoom?._id]);
+    // Private typing indicators
+  useEffect(() => {
+    if (
+      activeChatType !== "private" ||
+      !selectedConversation?._id
+    ) {
+      setPrivateTypingUserIds([]);
+      return;
+    }
+
+    const conversationId = String(selectedConversation._id);
+    const selfId = String(currentUser?.id || currentUser?._id || "");
+
+    function handlePrivateUserTyping(data = {}) {
+      if (String(data.conversationId) !== conversationId) return;
+
+      const typingUserId = String(data.userId || "");
+
+      if (!typingUserId || typingUserId === selfId) return;
+
+      setPrivateTypingUserIds([typingUserId]);
+    }
+
+    function handlePrivateUserStoppedTyping(data = {}) {
+      if (String(data.conversationId) !== conversationId) return;
+
+      const stoppedUserId = String(data.userId || "");
+
+      setPrivateTypingUserIds((prev) =>
+        prev.filter((id) => id !== stoppedUserId)
+      );
+    }
+
+    socket.on("privateUserTyping", handlePrivateUserTyping);
+    socket.on("privateUserStoppedTyping", handlePrivateUserStoppedTyping);
+
+    return () => {
+      socket.off("privateUserTyping", handlePrivateUserTyping);
+      socket.off("privateUserStoppedTyping", handlePrivateUserStoppedTyping);
+      setPrivateTypingUserIds([]);
+    };
+  }, [currentUser, activeChatType, selectedConversation?._id]);
+  // Always show the newest message after history or a live message is rendered.
+  useEffect(() => {
+    const container = messagesAreaRef.current;
+    if (!container) return;
+
+    const frameId = window.requestAnimationFrame(() => {
+      container.scrollTop = container.scrollHeight;
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [
+    messages,
+    activeChatType,
+    selectedConversation?._id,
+    selectedRoom?._id,
+  ]);
 
   // Room membership action
   async function handleMembershipAction() {
@@ -1019,10 +1086,41 @@ export default function App() {
   function handleDraftChange(value) {
     setDraft(value);
 
-    // Private typing events are not implemented on the backend yet.
-    if (activeChatType !== "room") return;
+    if (!socketConnected) return;
 
-    if (!selectedRoom || !isMember || !socketConnected) return;
+    // PRIVATE CHAT TYPING
+    if (activeChatType === "private") {
+      if (!selectedConversation?._id) return;
+
+      const conversationId = selectedConversation._id;
+
+      if (!value.trim()) {
+        socket.emit("privateStopTyping", conversationId);
+
+        if (typingTimeoutRef.current) {
+          clearTimeout(typingTimeoutRef.current);
+        }
+
+        typingTimeoutRef.current = null;
+        return;
+      }
+
+      socket.emit("privateTyping", conversationId);
+
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+      }
+
+      typingTimeoutRef.current = setTimeout(() => {
+        socket.emit("privateStopTyping", conversationId);
+        typingTimeoutRef.current = null;
+      }, 1000);
+
+      return;
+    }
+
+    // GROUP CHAT TYPING
+    if (!selectedRoom || !isMember) return;
 
     if (!value.trim()) {
       socket.emit("stopTyping", selectedRoom._id);
@@ -1063,11 +1161,21 @@ export default function App() {
     }
 
     // Private message
-    if (activeChatType === "private") {
+        if (activeChatType === "private") {
       if (!selectedConversation?._id) return;
 
+      const conversationId = selectedConversation._id;
+
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+      }
+
+      typingTimeoutRef.current = null;
+
+      socket.emit("privateStopTyping", conversationId);
+
       socket.emit("sendPrivateMessage", {
-        conversationId: selectedConversation._id,
+        conversationId,
         text: messageText,
       });
 
@@ -1094,6 +1202,88 @@ export default function App() {
     });
 
     setDraft("");
+  }
+
+  // Message actions shared by private and group chats
+  function handleMessageAction(msg, action) {
+    setOpenMessageMenuId(null);
+    if (!msg?.id || !socketConnected) return;
+    if (action === "edit") {
+      const updatedText = window.prompt("Edit your message:", msg.text);
+      if (updatedText === null) return;
+      if (!updatedText.trim() || updatedText.trim().length > 2000) {
+        setRoomError("Message must contain 1–2000 characters.");
+        return;
+      }
+      socket.emit("messageAction", { messageId: msg.id, action: "edit", text: updatedText });
+      return;
+    }
+    if (action === "delete-everyone") {
+      if (!window.confirm("Delete this message for everyone?")) return;
+      socket.emit("messageAction", { messageId: msg.id, action: "delete", scope: "everyone" });
+      return;
+    }
+    if (action === "delete-me") {
+      if (!window.confirm("Delete this message only for you?")) return;
+      socket.emit("messageAction", { messageId: msg.id, action: "delete", scope: "me" });
+      return;
+    }
+    socket.emit("messageAction", { messageId: msg.id, action });
+  }
+
+  useEffect(() => {
+    function handleMessageActionUpdated(message) {
+      const formatted = formatSocketMessage(message, currentUser);
+      const senderId = message?.sender?._id || message?.sender;
+      const currentId = currentUser?.id || currentUser?._id;
+      const hiddenForMe = (message?.deletedFor || []).some((id) => String(id?._id || id) === String(currentId));
+      setMessages((prev) => {
+        if (hiddenForMe) return prev.filter((item) => item.id !== formatted.id);
+        return prev.map((item) => item.id === formatted.id ? formatted : item);
+      });
+    }
+    function handleMessageActionError(error) {
+      setRoomError(error?.message || "Message action failed.");
+    }
+    socket.on("messageActionUpdated", handleMessageActionUpdated);
+    socket.on("messageActionError", handleMessageActionError);
+    return () => {
+      socket.off("messageActionUpdated", handleMessageActionUpdated);
+      socket.off("messageActionError", handleMessageActionError);
+    };
+  }, [currentUser]);
+
+  function renderMessageActions(msg) {
+    if (msg.deletedForEveryone) return null;
+    const menuOpen = openMessageMenuId === msg.id;
+    return (
+      <div className="message-actions-wrap">
+        <button
+          type="button"
+          className="message-more-button"
+          aria-label="Message options"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setOpenMessageMenuId(menuOpen ? null : msg.id)}
+        >
+          <ChevronDown size={17} />
+        </button>
+        {menuOpen && (
+          <div className="message-actions-menu" role="menu">
+            {msg.mine && (
+              <button type="button" role="menuitem" onClick={() => handleMessageAction(msg, "edit")}>Edit</button>
+            )}
+            <button type="button" role="menuitem" onClick={() => handleMessageAction(msg, "delete-me")}>Delete for me</button>
+            {msg.mine && (
+              <button type="button" role="menuitem" onClick={() => handleMessageAction(msg, "delete-everyone")}>Delete for everyone</button>
+            )}
+            <button type="button" role="menuitem" onClick={() => handleMessageAction(msg, msg.isPinned ? "unpin" : "pin")}>
+              {msg.isPinned ? "Unpin" : "Pin"}
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   // Authentication loading
@@ -1805,6 +1995,7 @@ export default function App() {
 
             {detailLoading && activeChatType === "room" ? (
               <section
+                ref={messagesAreaRef}
                 className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
               >
                 <div className="empty-search">
@@ -1813,13 +2004,33 @@ export default function App() {
               </section>
             ) : activeChatType === "private" && selectedConversation ? (
               <section
+  ref={messagesAreaRef}
                 className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
-              >
+  id="messages-container"
+>
                 <div className="date-divider">
                   <span />
                   <p>PRIVATE CONVERSATION</p>
                   <span />
                 </div>
+
+                {topPinnedMessage && (
+                  <button
+                    type="button"
+                    className="pinned-message-banner"
+                    onClick={() => document.getElementById(`message-${topPinnedMessage.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                    title="Jump to pinned message"
+                  >
+                    <span className="pinned-banner-icon">📌</span>
+                    <span className="pinned-banner-copy">
+                      <strong>Pinned message</strong>
+                      <span>{topPinnedMessage.text}</span>
+                    </span>
+                    {pinnedMessages.length > 1 && (
+                      <span className="pinned-banner-count">+{pinnedMessages.length - 1}</span>
+                    )}
+                  </button>
+                )}
 
                 {messages.length === 0 ? (
                   <div className="message-intro">
@@ -1837,6 +2048,7 @@ export default function App() {
                 ) : (
                   messages.map((msg) => (
                     <div
+                      id={`message-${msg.id}`}
                       key={msg.id}
                       className={`message-row ${msg.mine ? "mine" : ""}${
                         msg.id === enteringMessageId
@@ -1851,7 +2063,15 @@ export default function App() {
                           </span>
                         )}
 
-                        <div className="bubble">{msg.text}</div>
+                        {msg.deletedForEveryone ? (
+  <div className="bubble deleted-bubble">
+    <span>↗</span> This message was deleted
+  </div>
+) : (
+  <div className="bubble">{msg.text}</div>
+)}
+                          {msg.edited && !msg.deletedForEveryone && <span className="message-status">Edited</span>}
+                        {renderMessageActions(msg)}
 
                         <div className="message-meta">
                           {userSettings.chatPrefs.showTimestamps && (
@@ -1869,9 +2089,25 @@ export default function App() {
                     </div>
                   ))
                 )}
+                {privateTypingUserIds.length > 0 && (
+  <div className="typing-row">
+    <div className="typing-bubble">
+      <span className="typing-text">
+        {privateOtherUser?.name || "User"} is typing
+      </span>
+
+      <div className="typing-dots">
+        <span></span>
+        <span></span>
+        <span></span>
+      </div>
+    </div>
+  </div>
+)}
               </section>
             ) : selectedRoom && activeChatType === "room" ? (
               <section
+                ref={messagesAreaRef}
                 className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
               >
                 <div className="message-intro">
@@ -1931,8 +2167,27 @@ export default function App() {
                   <span />
                 </div>
 
+                {topPinnedMessage && (
+                  <button
+                    type="button"
+                    className="pinned-message-banner"
+                    onClick={() => document.getElementById(`message-${topPinnedMessage.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                    title="Jump to pinned message"
+                  >
+                    <span className="pinned-banner-icon">📌</span>
+                    <span className="pinned-banner-copy">
+                      <strong>Pinned message</strong>
+                      <span>{topPinnedMessage.text}</span>
+                    </span>
+                    {pinnedMessages.length > 1 && (
+                      <span className="pinned-banner-count">+{pinnedMessages.length - 1}</span>
+                    )}
+                  </button>
+                )}
+
                 {messages.map((msg) => (
                   <div
+                    id={`message-${msg.id}`}
                     key={msg.id}
                     className={`message-row ${msg.mine ? "mine" : ""}${
                       msg.id === enteringMessageId
@@ -1947,7 +2202,15 @@ export default function App() {
                         </span>
                       )}
 
-                      <div className="bubble">{msg.text}</div>
+                      {msg.deletedForEveryone ? (
+  <div className="bubble deleted-bubble">
+    <span>↗</span> This message was deleted
+  </div>
+) : (
+  <div className="bubble">{msg.text}</div>
+)}
+                      {msg.edited && !msg.deletedForEveryone && <span className="message-status">Edited</span>}
+                      {renderMessageActions(msg)}
 
                       <div className="message-meta">
                         {userSettings.chatPrefs.showTimestamps && (
@@ -1985,6 +2248,7 @@ export default function App() {
               </section>
             ) : (
               <section
+                ref={messagesAreaRef}
                 className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
               >
                 <div className="message-intro">
@@ -2026,20 +2290,20 @@ export default function App() {
                   value={draft}
                   onChange={(e) => handleDraftChange(e.target.value)}
                   onBlur={() => {
-                    if (
-                      activeChatType === "room" &&
-                      selectedRoom &&
-                      socket.connected
-                    ) {
-                      socket.emit("stopTyping", selectedRoom._id);
-                    }
+  if (!socket.connected) return;
 
-                    if (typingTimeoutRef.current) {
-                      clearTimeout(typingTimeoutRef.current);
-                    }
+  if (activeChatType === "private" && selectedConversation?._id) {
+    socket.emit("privateStopTyping", selectedConversation._id);
+  } else if (activeChatType === "room" && selectedRoom?._id) {
+    socket.emit("stopTyping", selectedRoom._id);
+  }
 
-                    typingTimeoutRef.current = null;
-                  }}
+  if (typingTimeoutRef.current) {
+    clearTimeout(typingTimeoutRef.current);
+  }
+
+  typingTimeoutRef.current = null;
+}}
                   onKeyDown={(e) => {
                     if (
                       e.key === "Enter" &&

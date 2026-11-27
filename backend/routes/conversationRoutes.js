@@ -3,7 +3,7 @@ const express = require("express");
 const mongoose = require("mongoose");
 
 const Conversation = require("../models/conversation");
-const User = require("../models/User");
+const User = require("../models/user");
 const authMiddleware = require("../middleware/authMiddleware");
 
 const router = express.Router();
@@ -84,17 +84,20 @@ router.post("/", authMiddleware, async (req, res) => {
 // Search users to start a private conversation
 router.get("/users/search", authMiddleware, async (req, res) => {
   try {
-    const searchTerm = req.query.name?.trim();
+    const searchTerm = typeof req.query.name === "string"
+      ? req.query.name.trim()
+      : "";
 
-    if (!searchTerm || searchTerm.length < 2) {
+    if (!searchTerm || searchTerm.length < 2 || searchTerm.length > 80) {
       return res.status(400).json({
         message: "Enter at least 2 characters to search",
       });
     }
 
+    const escapedSearch = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const users = await User.find({
       _id: { $ne: req.user.id },
-      name: { $regex: searchTerm, $options: "i" },
+      name: { $regex: escapedSearch, $options: "i" },
     })
       .select("_id name avatar")
       .limit(10);

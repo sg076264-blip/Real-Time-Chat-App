@@ -1,5 +1,5 @@
 const express = require("express");
-const Room = require("../models/Room");
+const Room = require("../models/room");
 const protect = require("../middleware/authMiddleware");
 
 const router = express.Router();
@@ -10,7 +10,7 @@ router.post("/", protect, async (req, res) => {
     const { name, description } = req.body;
 
     // Check room name
-    if (!name || !name.trim()) {
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 80) {
       return res.status(400).json({
         success: false,
         message: "Room name is required"
@@ -44,8 +44,8 @@ router.post("/", protect, async (req, res) => {
 // Get All Rooms with Pagination
 router.get("/", protect, async (req, res) => {
   try {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 5;
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
 
     const skip = (page - 1) * limit;
 
@@ -81,7 +81,7 @@ router.get("/search", protect, async (req, res) => {
   try {
     const { name } = req.query;
 
-    if (!name || !name.trim()) {
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 80) {
       return res.status(400).json({
         success: false,
         message: "Search keyword is required"
@@ -90,7 +90,7 @@ router.get("/search", protect, async (req, res) => {
 
     const rooms = await Room.find({
       name: {
-        $regex: name.trim(),
+        $regex: name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
         $options: "i"
       }
     }).populate("createdBy", "name email");
@@ -338,6 +338,13 @@ router.get("/:id/members", protect, async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Room not found"
+      });
+    }
+
+    if (!room.members.some((member) => String(member._id) === String(req.user.id))) {
+      return res.status(403).json({
+        success: false,
+        message: "You must be a room member to view its member list"
       });
     }
 

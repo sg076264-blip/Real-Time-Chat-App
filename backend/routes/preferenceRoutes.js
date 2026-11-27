@@ -2,7 +2,8 @@ const protect = require("../middleware/authMiddleware");
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
-const User = require("../models/User");
+const User = require("../models/user");
+const rateLimit = require("../middleware/rateLimit");
 
 const router = express.Router();
 
@@ -85,16 +86,27 @@ router.put("/preferences", protect, async (req, res) => {
     }
 
     // Merge provided preferences with defaults so missing keys are preserved.
+    const allowedKeys = Object.keys(DEFAULT_PREFERENCES);
+    const safePreferences = Object.fromEntries(
+      Object.entries(preferences).filter(([key]) => allowedKeys.includes(key))
+    );
+
     const mergedPreferences = {
       ...DEFAULT_PREFERENCES,
-      ...preferences,
+      ...safePreferences,
       notifications: {
         ...DEFAULT_PREFERENCES.notifications,
-        ...(preferences.notifications || {}),
+        ...(safePreferences.notifications && typeof safePreferences.notifications === "object"
+          ? Object.fromEntries(Object.entries(safePreferences.notifications).filter(([key]) =>
+              Object.hasOwn(DEFAULT_PREFERENCES.notifications, key)))
+          : {}),
       },
       chatPrefs: {
         ...DEFAULT_PREFERENCES.chatPrefs,
-        ...(preferences.chatPrefs || {}),
+        ...(safePreferences.chatPrefs && typeof safePreferences.chatPrefs === "object"
+          ? Object.fromEntries(Object.entries(safePreferences.chatPrefs).filter(([key]) =>
+              Object.hasOwn(DEFAULT_PREFERENCES.chatPrefs, key)))
+          : {}),
       },
     };
 
@@ -191,10 +203,10 @@ router.put("/change-password", protect, async (req, res) => {
       });
     }
 
-    if (newPassword.length < 6) {
+    if (newPassword.length < 8) {
       return res.status(400).json({
         success: false,
-        message: "New password must contain at least 6 characters",
+        message: "New password must contain at least 8 characters",
       });
     }
 
@@ -234,7 +246,7 @@ router.put("/change-password", protect, async (req, res) => {
 });
 
 // POST /api/auth/forgot-password — request a password reset token
-router.post("/forgot-password", async (req, res) => {
+router.post("/forgot-password", rateLimit({ max: 5 }), async (req, res) => {
   try {
     const { email } = req.body;
 
@@ -259,21 +271,19 @@ router.post("/forgot-password", async (req, res) => {
     const resetToken = crypto.randomBytes(32).toString("hex");
     const resetExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 
-    user.resetPasswordToken = resetToken;
+    const resetTokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
+    user.resetPasswordToken = resetTokenHash;
     user.resetPasswordExpires = resetExpires;
     await user.save();
 
-    // In production, send this token via email. No SMTP is configured,
-    // so the token is logged to the console in development for testing.
-    console.log(
-      `[PASSWORD RESET] Token for ${user.email}: ${resetToken} (expires at ${resetExpires.toISOString()})`
-    );
+    // A mail provider must deliver resetToken out-of-band. Never log or return it
+    // in an API response. Until mail delivery is configured, the generic response
+    // is still returned to avoid account enumeration.
+    void resetToken;
 
     return res.status(200).json({
       success: true,
-      message: "If an account exists for this email, a reset link has been generated.",
-      // Only expose token in non-production for testing; remove in production
-      ...(process.env.NODE_ENV !== "production" ? { resetToken } : {}),
+      message: "If an account exists for this email, reset instructions will be sent.",
     });
   } catch (error) {
     console.error("Forgot password error:", error.message);
@@ -285,7 +295,7 @@ router.post("/forgot-password", async (req, res) => {
 });
 
 // POST /api/auth/reset-password — reset password using a valid token
-router.post("/reset-password", async (req, res) => {
+router.post("/reset-password", rateLimit({ max: 5 }), async (req, res) => {
   try {
     const { token, newPassword } = req.body;
 
@@ -296,15 +306,15 @@ router.post("/reset-password", async (req, res) => {
       });
     }
 
-    if (newPassword.length < 6) {
+    if (newPassword.length < 8) {
       return res.status(400).json({
         success: false,
-        message: "New password must contain at least 6 characters",
+        message: "New password must contain at least 8 characters",
       });
     }
 
     const user = await User.findOne({
-      resetPasswordToken: token,
+      resetPasswordToken: crypto.createHash("sha256").update(String(token)).digest("hex"),
       resetPasswordExpires: { $gt: new Date() },
     });
 

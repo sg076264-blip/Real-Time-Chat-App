@@ -7,7 +7,7 @@ const http = require("http");
 const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 
-const Room = require("./models/Room");
+const Room = require("./models/room");
 const Message = require("./models/message");
 const Conversation = require("./models/conversation");
 const connectDB = require("./config/db");
@@ -19,16 +19,40 @@ const onlineUsers = new Map();
 const app = express();
 const httpServer = http.createServer(app);
 
-const io = new Server(httpServer, {
-  cors: {
-    origin: "http://localhost:5174",
-    methods: ["GET", "POST"],
+
+const normalizeOrigin = (origin) =>
+  origin.trim().replace(/\/+$/, "");
+
+const allowedOrigins = (
+  process.env.CORS_ORIGIN || "http://localhost:5173"
+)
+  .split(",")
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(normalizeOrigin(origin))) {
+      return callback(null, true);
+    }
+
+    console.error("Blocked CORS origin:", origin);
+    return callback(new Error("Origin is not allowed by CORS"));
   },
-});
+
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+
+  allowedHeaders: ["Content-Type", "Authorization"],
+
+  optionsSuccessStatus: 204,
+};
+
+
+const io = new Server(httpServer, { cors: corsOptions });
 
 // Middleware
-app.use(cors());
-app.use(express.json());
+app.use(cors(corsOptions));
+app.use(express.json({ limit: "32kb" }));
 
 // Routes
 app.use("/api/auth", authRoutes);
@@ -54,7 +78,7 @@ io.use((socket, next) => {
       return next(new Error("Authentication error: Token missing"));
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
 
     if (!decoded?.id) {
       return next(new Error("Authentication error: Invalid token payload"));
@@ -71,6 +95,22 @@ io.use((socket, next) => {
 // Socket.IO Connection
 io.on("connection", (socket) => {
   const userId = String(socket.userId);
+
+  // Per-connection event budget. For multi-instance deployments, use a shared
+  // Socket.IO adapter and distributed rate limiter (for example Redis).
+  const socketEventWindow = { startedAt: Date.now(), count: 0 };
+  socket.use((packet, next) => {
+    const now = Date.now();
+    if (now - socketEventWindow.startedAt >= 60_000) {
+      socketEventWindow.startedAt = now;
+      socketEventWindow.count = 0;
+    }
+    socketEventWindow.count += 1;
+    if (socketEventWindow.count > 120) {
+      return next(new Error("Too many socket events. Please slow down."));
+    }
+    return next();
+  });
 
   console.log("Authenticated user connected:", userId);
 
@@ -243,6 +283,7 @@ io.on("connection", (socket) => {
 
       const latestMessages = await Message.find({
         room: roomId,
+        deletedFor: { $ne: socket.userId },
       })
         .populate("sender", "name")
         .sort({ createdAt: -1 })
@@ -404,6 +445,7 @@ io.on("connection", (socket) => {
 
       const latestMessages = await Message.find({
         conversation: conversation._id,
+        deletedFor: { $ne: socket.userId },
       })
         .populate("sender", "name")
         .sort({ createdAt: -1 })
@@ -423,6 +465,69 @@ io.on("connection", (socket) => {
     }
   });
 
+
+  // EDIT / DELETE / PIN MESSAGE (private and group chats)
+  socket.on("messageAction", async (payload = {}) => {
+    try {
+      const { messageId, action, text, scope } = payload;
+      if (!messageId || !["edit", "delete", "pin", "unpin"].includes(action)) {
+        return socket.emit("messageActionError", { message: "Invalid message action." });
+      }
+
+      const message = await Message.findById(messageId);
+      if (!message) return socket.emit("messageActionError", { message: "Message not found." });
+
+      const isRoom = Boolean(message.room);
+      const targetId = String(isRoom ? message.room : message.conversation);
+      const socketRoom = isRoom ? targetId : `private:${targetId}`;
+      if (!socket.rooms.has(socketRoom)) {
+        return socket.emit("messageActionError", { message: "Join this chat before changing a message." });
+      }
+
+      if (isRoom) {
+        const room = await Room.findOne({ _id: message.room, members: socket.userId });
+        if (!room) return socket.emit("messageActionError", { message: "You are not a member of this group." });
+      } else {
+        const conversation = await Conversation.findOne({ _id: message.conversation, participants: socket.userId });
+        if (!conversation) return socket.emit("messageActionError", { message: "You are not a participant in this conversation." });
+      }
+
+      const isSender = String(message.sender) === String(socket.userId);
+      if (action === "edit") {
+        const cleanText = typeof text === "string" ? text.trim() : "";
+        if (!isSender) return socket.emit("messageActionError", { message: "You can only edit your own messages." });
+        if (!cleanText || cleanText.length > 2000) return socket.emit("messageActionError", { message: "Message must contain 1–2000 characters." });
+        if (message.deletedForEveryone) return socket.emit("messageActionError", { message: "Deleted messages cannot be edited." });
+        message.text = cleanText;
+        message.editedAt = new Date();
+      } else if (action === "delete") {
+        if (scope === "everyone") {
+          if (!isSender) return socket.emit("messageActionError", { message: "You can only delete your own message for everyone." });
+          message.deletedForEveryone = true;
+          message.text = "This message was deleted";
+          message.isPinned = false;
+          message.pinnedBy = null;
+          message.pinnedAt = null;
+        } else {
+          if (!message.deletedFor.some((id) => String(id) === String(socket.userId))) {
+            message.deletedFor.push(socket.userId);
+          }
+        }
+      } else if (action === "pin" || action === "unpin") {
+        if (message.deletedForEveryone) return socket.emit("messageActionError", { message: "Deleted messages cannot be pinned." });
+        message.isPinned = action === "pin";
+        message.pinnedBy = action === "pin" ? socket.userId : null;
+        message.pinnedAt = action === "pin" ? new Date() : null;
+      }
+
+      await message.save();
+      const updated = await Message.findById(message._id).populate("sender", "name");
+      io.to(socketRoom).emit("messageActionUpdated", updated);
+    } catch (error) {
+      console.error("Message action error:", error.message);
+      socket.emit("messageActionError", { message: "Could not update this message." });
+    }
+  });
 
     // TYPING INDICATOR
   socket.on("typing", async (roomId) => {
@@ -466,6 +571,63 @@ io.on("connection", (socket) => {
     }
   });
 
+  // PRIVATE CHAT TYPING INDICATOR
+  socket.on("privateTyping", async (conversationId) => {
+    try {
+      if (!conversationId) return;
+
+      const privateRoomId = `private:${conversationId}`;
+
+      // User must have joined this private conversation.
+      if (!socket.rooms.has(privateRoomId)) return;
+
+      // Verify that the user is a participant.
+      const conversation = await Conversation.findOne({
+        _id: conversationId,
+        participants: socket.userId,
+      });
+
+      if (!conversation) return;
+
+      // Notify the other participant.
+      socket.to(privateRoomId).emit("privateUserTyping", {
+        userId,
+        conversationId: String(conversation._id),
+      });
+
+    } catch (error) {
+      console.error("Private typing error:", error.message);
+    }
+  });
+
+
+  // PRIVATE CHAT STOP TYPING INDICATOR
+  socket.on("privateStopTyping", async (conversationId) => {
+    try {
+      if (!conversationId) return;
+
+      const privateRoomId = `private:${conversationId}`;
+
+      if (!socket.rooms.has(privateRoomId)) return;
+
+      const conversation = await Conversation.findOne({
+        _id: conversationId,
+        participants: socket.userId,
+      });
+
+      if (!conversation) return;
+
+      socket.to(privateRoomId).emit("privateUserStoppedTyping", {
+        userId,
+        conversationId: String(conversation._id),
+      });
+
+    } catch (error) {
+      console.error("Private stop typing error:", error.message);
+    }
+  });
+
+
   // DISCONNECT
   socket.on("disconnect", () => {
     const socketsForUser = onlineUsers.get(userId);
@@ -494,6 +656,12 @@ const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
   try {
+    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+      throw new Error("JWT_SECRET must be configured with at least 32 characters");
+    }
+    if (!process.env.MONGO_URI) {
+      throw new Error("MONGO_URI is required");
+    }
     await connectDB();
 
     httpServer.listen(PORT, () => {

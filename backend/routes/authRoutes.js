@@ -2,18 +2,23 @@ const protect = require("../middleware/authMiddleware");
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const User = require("../models/User");
+const User = require("../models/user");
+const rateLimit = require("../middleware/rateLimit");
 
 
 const router = express.Router();
 
 // Signup API
-router.post("/signup", async (req, res) => {
+router.post("/signup", rateLimit({ max: 8 }), async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
     // Check required fields
-    if (!name || !email || !password) {
+    if (
+      typeof name !== "string" || !name.trim() || name.trim().length > 50 ||
+      typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+      typeof password !== "string" || password.length < 8 || password.length > 128
+    ) {
       return res.status(400).json({
         success: false,
         message: "All fields are required"
@@ -21,7 +26,8 @@ router.post("/signup", async (req, res) => {
     }
 
     // Check existing user
-    const existingUser = await User.findOne({ email });
+    const normalizedEmail = email.trim().toLowerCase();
+    const existingUser = await User.findOne({ email: normalizedEmail });
 
     if (existingUser) {
       return res.status(409).json({
@@ -36,7 +42,7 @@ router.post("/signup", async (req, res) => {
     // Create user
     const newUser = await User.create({
       name,
-      email,
+      email: normalizedEmail,
       password: hashedPassword
     });
 
@@ -61,7 +67,7 @@ router.post("/signup", async (req, res) => {
 });
 
 // Login API
-router.post("/login", async (req, res) => {
+router.post("/login", rateLimit({ max: 10 }), async (req, res) => {
   try {
     const { email, password } = req.body;
 
@@ -102,7 +108,7 @@ router.post("/login", async (req, res) => {
     const token = jwt.sign(
       { id: user._id },
       process.env.JWT_SECRET,
-      { expiresIn: "1d" }
+      { algorithm: "HS256", expiresIn: "1d" }
     );
 
     // Send response
@@ -127,60 +133,10 @@ router.post("/login", async (req, res) => {
   }
 });
 
-// Development Password Reset API
-if (process.env.NODE_ENV !== "production") {
-  router.post("/dev-reset-password", async (req, res) => {
-    try {
-      const { email, newPassword } = req.body;
-
-      if (!email || !newPassword) {
-        return res.status(400).json({
-          success: false,
-          message: "Email and new password are required"
-        });
-      }
-
-      if (newPassword.length < 8) {
-        return res.status(400).json({
-          success: false,
-          message: "Password must be at least 8 characters"
-        });
-      }
-
-      const user = await User.findOne({
-        email: email.trim().toLowerCase()
-      });
-
-      if (!user) {
-        return res.status(404).json({
-          success: false,
-          message: "User not found"
-        });
-      }
-
-      user.password = await bcrypt.hash(newPassword, 10);
-      await user.save();
-
-      return res.status(200).json({
-        success: true,
-        message: "Password reset successfully"
-      });
-
-    } catch (error) {
-      console.error("Password reset error:", error.message);
-
-      return res.status(500).json({
-        success: false,
-        message: "Server error during password reset"
-      });
-    }
-  });
-}
-
 // Protected Profile API
 router.get("/me", protect, async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select("-password");
+    const user = await User.findById(req.user.id).select("-password -resetPasswordToken -resetPasswordExpires");
 
     if (!user) {
       return res.status(404).json({
