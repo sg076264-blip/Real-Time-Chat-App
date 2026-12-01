@@ -3,6 +3,11 @@ import { socket } from "./socket";
 import Logo from "./components/Logo";
 import SettingsPage from "./components/settings/Settings";
 import {
+  DEFAULT_SENT_MESSAGE_COLOR,
+  getReadableTextColor,
+  normalizeSentMessageColor,
+} from "./sentColors";
+import {
   signupUser,
   loginUser,
   getCurrentUser,
@@ -22,6 +27,7 @@ import {
   searchUsers,
   getConversations,
   createConversation,
+  deleteAccount,
 } from "./api";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -38,15 +44,64 @@ import {
   Info,
   Sun,
   Moon,
+  Check,
   CheckCheck,
   Image,
   MoreHorizontal,
+  ArrowLeft,
 } from "lucide-react";
+
+const THEME_STORAGE_KEY = "chatzoTheme";
+const THEME_MODES = ["light", "dark", "system"];
+
+function getStoredThemeMode() {
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    if (THEME_MODES.includes(stored)) return stored;
+  } catch {
+    // localStorage can be unavailable in private contexts.
+  }
+  return "system";
+}
+
+function resolveThemeMode(mode) {
+  if (mode === "system") {
+    return typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+  return mode === "dark" ? "dark" : "light";
+}
+
+// Create a slightly darker companion shade for gradients and hover states.
+function shadeHex(hex, amount) {
+  const normalized = String(hex || "").replace("#", "");
+  if (normalized.length !== 6) return hex;
+  const value = Number.parseInt(normalized, 16);
+  if (Number.isNaN(value)) return hex;
+  const clamp = (channel) => Math.max(0, Math.min(255, channel));
+  const red = clamp((value >> 16) + amount);
+  const green = clamp(((value >> 8) & 0x00ff) + amount);
+  const blue = clamp((value & 0x0000ff) + amount);
+  return `#${[red, green, blue]
+    .map((channel) => channel.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
 
 function formatSocketMessage(message, currentUser) {
   const senderId = message?.sender?._id || message?.sender;
   const currentUserId = currentUser?.id || currentUser?._id;
   const createdAt = message?.createdAt || new Date().toISOString();
+
+  // A private message is "seen" by its sender once anyone other than the
+  // sender has been recorded in readBy.
+  const readBy = (message?.readBy || []).map((id) =>
+    String(id?._id || id)
+  );
+  const seen = readBy.some(
+    (id) => id !== String(currentUserId)
+  );
 
   return {
     id: String(message?._id || message?.id),
@@ -62,6 +117,9 @@ function formatSocketMessage(message, currentUser) {
     deletedForEveryone: Boolean(message?.deletedForEveryone),
     deletedFor: (message?.deletedFor || []).map((id) => String(id?._id || id)),
     isPinned: Boolean(message?.isPinned),
+    readBy,
+    readAt: message?.readAt || null,
+    seen,
   };
 }
 
@@ -90,16 +148,19 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
 
   // CHATZO UI state
-  const [theme, setTheme] = useState("dark");
+  const [theme, setTheme] = useState(() =>
+    resolveThemeMode(getStoredThemeMode())
+  );
 
   const [userSettings, setUserSettings] = useState({
-    theme: "dark",
-    accentColor: "cyan",
-    customAccent: "#08B9DF",
+    theme: getStoredThemeMode(),
+    accentColor: "teal",
+    customAccent: "#008080",
     bubbleStyle: "rounded",
-    chatBg: "#020D28",
-    sidebar: "dark",
+    chatBg: "theme",
+    sidebar: "theme",
     fontSize: "md",
+    sentMessageColor: DEFAULT_SENT_MESSAGE_COLOR,
     chatPrefs: {
       enterToSend: true,
       showTimestamps: true,
@@ -121,12 +182,13 @@ export default function App() {
   const [enteringMessageId, setEnteringMessageId] = useState(null);
 
   const ACCENT_COLOR_MAP = {
-    cyan: "#08B9DF",
-    blue: "#2563EB",
-    purple: "#7E2FCE",
-    green: "#16A34A",
-    pink: "#DB2777",
-    orange: "#EA580C",
+    teal: "#008080",
+    purple: "#9747FF",
+    forest: "#173D32",
+    sage: "#5E8B77",
+    sand: "#C7A96F",
+    rose: "#B65C7A",
+    slate: "#5B6B78",
   };
 
   const FONT_SIZE_MAP = {
@@ -136,6 +198,7 @@ export default function App() {
   };
 
   const [activeNav, setActiveNav] = useState("Messages");
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState([]);
@@ -148,6 +211,10 @@ export default function App() {
   const [rooms, setRooms] = useState([]);
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [roomMembers, setRoomMembers] = useState([]);
+  // Bumped whenever a room is (re)selected so the history effect re-joins and
+  // reloads from MongoDB even when the room ID itself did not change.
+  const [roomHistoryNonce, setRoomHistoryNonce] = useState(0);
+  const selectedRoomIdRef = useRef(null);
 
   // Private chat state
   const [conversations, setConversations] = useState([]);
@@ -159,6 +226,11 @@ export default function App() {
   const [userSearchLoading, setUserSearchLoading] = useState(false);
   const [conversationsLoading, setConversationsLoading] = useState(false);
   const [privateChatLoading, setPrivateChatLoading] = useState(false);
+
+  // Direct Messages search (within the sidebar DM list)
+  const [dmSearchQuery, setDmSearchQuery] = useState("");
+  const [dmSearchResults, setDmSearchResults] = useState([]);
+  const [dmSearchLoading, setDmSearchLoading] = useState(false);
 
   // Socket state
   const [socketConnected, setSocketConnected] = useState(socket.connected);
@@ -277,9 +349,20 @@ export default function App() {
           const prefsData = await getPreferences();
           const prefs = prefsData.preferences || {};
 
-          setUserSettings((prev) => ({ ...prev, ...prefs }));
+          setUserSettings((prev) => ({
+            ...prev,
+            ...prefs,
+            sentMessageColor: normalizeSentMessageColor(
+              prefs.sentMessageColor ?? prev.sentMessageColor
+            ),
+          }));
 
-          if (prefs.theme) setTheme(prefs.theme);
+          if (prefs.theme) {
+            applyThemeMode(prefs.theme, {
+              persistLocal: true,
+              save: false,
+            });
+          }
         } catch {
           // Preferences may not exist yet.
         }
@@ -309,6 +392,31 @@ export default function App() {
     setCurrentUser(data.user);
   }
 
+  function applyThemeMode(
+    mode,
+    { persistLocal = true, save = false } = {}
+  ) {
+    const nextMode = THEME_MODES.includes(mode) ? mode : "system";
+    const resolved = resolveThemeMode(nextMode);
+
+    setUserSettings((prev) => ({ ...prev, theme: nextMode }));
+    setTheme(resolved);
+
+    if (persistLocal) {
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, nextMode);
+      } catch {
+        // Non-fatal.
+      }
+    }
+
+    if (save && currentUser) {
+      savePreferences({ theme: nextMode }).catch(() => {
+        // Preference sync is non-fatal.
+      });
+    }
+  }
+
   function handleLogout() {
     localStorage.removeItem("chatzoToken");
 
@@ -334,12 +442,15 @@ export default function App() {
   async function handleSettingsChange(category, data) {
     setUserSettings((prev) => ({ ...prev, ...data }));
 
-    if (category === "appearance") {
-      setTheme(data.theme);
+    if (category === "appearance" && data.theme) {
+      applyThemeMode(data.theme, {
+        persistLocal: true,
+        save: false,
+      });
     }
 
     try {
-      await savePreferences({ ...userSettings, ...data });
+      await savePreferences(data);
     } catch {
       // Save failure is non-fatal.
     }
@@ -376,31 +487,79 @@ export default function App() {
     }
   }
 
-  // Theme engine
+  // Theme engine — centralized design tokens + user customization.
   useEffect(() => {
-    const accent =
-      userSettings.accentColor === "custom"
-        ? userSettings.customAccent
-        : ACCENT_COLOR_MAP[userSettings.accentColor] || "#08B9DF";
+    // The Warm & Social default accent is theme-aware: teal in Light and mint
+    // in Dark. Only override the token when the user has chosen another accent.
+    const isDefaultAccent =
+      !userSettings.accentColor || userSettings.accentColor === "teal";
 
-    const defaultChatBg =
-      userSettings.theme === "light" ? "#f3f7fc" : "#020D28";
+    if (isDefaultAccent) {
+      document.documentElement.style.removeProperty("--chatzo-accent");
+      document.documentElement.style.removeProperty("--chatzo-accent-strong");
+      document.documentElement.style.removeProperty("--chatzo-cyan");
+    } else {
+      const accent =
+        userSettings.accentColor === "custom"
+          ? userSettings.customAccent
+          : ACCENT_COLOR_MAP[userSettings.accentColor] || "#008080";
 
-    document.documentElement.style.setProperty("--chatzo-accent", accent);
-    document.documentElement.style.setProperty("--chatzo-cyan", "#08B9DF");
+      document.documentElement.style.setProperty("--chatzo-accent", accent);
+      document.documentElement.style.setProperty(
+        "--chatzo-accent-strong",
+        shadeHex(accent, -32)
+      );
+      document.documentElement.style.setProperty("--chatzo-cyan", accent);
+    }
 
-    document.documentElement.style.setProperty(
-      "--chatzo-chat-bg",
-      userSettings.chatBg === "#020D28"
-        ? defaultChatBg
-        : userSettings.chatBg
-    );
+    // The central chat surface must always follow the active theme. Legacy
+    // per-user chat backgrounds (including the old #020D28 navy default) are
+    // intentionally ignored so Light Mode can never render a dark chat area.
+    document.documentElement.style.removeProperty("--chatzo-chat-bg");
 
     document.documentElement.style.setProperty(
       "--chatzo-font-size",
       FONT_SIZE_MAP[userSettings.fontSize] || "1rem"
     );
   }, [userSettings]);
+
+  // Apply the user's outgoing bubble colour and pick a readable foreground.
+  useEffect(() => {
+    const bubble = normalizeSentMessageColor(userSettings.sentMessageColor);
+
+    document.documentElement.style.setProperty(
+      "--chatzo-sent-bubble",
+      bubble
+    );
+    document.documentElement.style.setProperty(
+      "--chatzo-sent-text",
+      getReadableTextColor(bubble)
+    );
+  }, [userSettings.sentMessageColor]);
+
+  // Reflect the resolved theme globally so the auth page, modals, menus and
+  // every dashboard surface share the same palette.
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.themeMode =
+      userSettings.theme || "system";
+    document.documentElement.style.colorScheme = theme;
+
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute(
+        "content",
+        theme === "dark" ? "#12151C" : "#FAF8F5"
+      );
+    }
+  }, [theme, userSettings.theme]);
+
+  // Keep the resolved theme in sync when Light or Dark is selected.
+  useEffect(() => {
+    if (userSettings.theme && userSettings.theme !== "system") {
+      setTheme(userSettings.theme);
+    }
+  }, [userSettings.theme]);
 
   useEffect(() => {
     return () => {
@@ -435,6 +594,15 @@ export default function App() {
     return () => media.removeEventListener("change", handleChange);
   }, [userSettings.theme]);
 
+  // Keep the selected room ID in a ref so loadRooms never acts on a stale
+  // closure value (which previously caused a second, message-clearing
+  // selectRoom call right after history had loaded).
+  useEffect(() => {
+    selectedRoomIdRef.current = selectedRoom?._id
+      ? String(selectedRoom._id)
+      : null;
+  }, [selectedRoom?._id]);
+
   // Load rooms
   async function loadRooms(searchTerm = "") {
     setRoomsLoading(true);
@@ -450,18 +618,35 @@ export default function App() {
 
       // Do not automatically select a room while private chat is active.
       if (activeChatType === "room") {
-        if (selectedRoom) {
+        const currentRoomId = selectedRoomIdRef.current;
+
+        if (currentRoomId) {
           const stillExists = nextRooms.some(
-            (room) => room._id === selectedRoom._id
+            (room) => String(room._id) === currentRoomId
           );
 
           if (!stillExists) {
+            selectedRoomIdRef.current = null;
             setSelectedRoom(null);
             setRoomMembers([]);
             setMessages([]);
           }
         } else if (nextRooms.length > 0) {
-          await selectRoom(nextRooms[0]._id);
+          // Prefer a room the user belongs to so a refresh opens a group whose
+          // history they are authorized to load.
+          const currentUserId = String(
+            currentUser?.id || currentUser?._id || ""
+          );
+          const memberRoom = nextRooms.find((room) =>
+            (room.members || []).some(
+              (member) =>
+                String(
+                  typeof member === "string" ? member : member?._id
+                ) === currentUserId
+            )
+          );
+
+          await selectRoom((memberRoom || nextRooms[0])._id);
         }
       }
     } catch (error) {
@@ -507,6 +692,38 @@ export default function App() {
     }
   }
 
+  // Search users within the Direct Messages sidebar list.
+  async function handleDmSearch(searchTerm) {
+    setDmSearchQuery(searchTerm);
+
+    if (searchTerm.trim().length < 2) {
+      setDmSearchResults([]);
+      return;
+    }
+
+    setDmSearchLoading(true);
+
+    try {
+      const data = await searchUsers(searchTerm.trim());
+      // Exclude users who already have a conversation, so results show
+      // only people you can start a new conversation with.
+      const existingParticipantIds = new Set(
+        (conversations || []).flatMap((c) =>
+          (c.participants || []).map((p) => String(p?._id || p.id || p))
+        )
+      );
+      const filtered = (data.users || []).filter(
+        (u) => !existingParticipantIds.has(String(u._id))
+      );
+      setDmSearchResults(filtered);
+    } catch (error) {
+      setRoomError(error.message || "Unable to search users.");
+      setDmSearchResults([]);
+    } finally {
+      setDmSearchLoading(false);
+    }
+  }
+
   // Select an existing private conversation
   function selectPrivateConversation(conversation) {
     if (!conversation?._id) return;
@@ -527,6 +744,7 @@ export default function App() {
     setRoomError("");
     setEnteringMessageId(null);
     setActiveNav("Messages");
+    setMobileChatOpen(true);
   }
 
   // Start or open a private conversation
@@ -544,6 +762,11 @@ export default function App() {
 
       selectPrivateConversation(conversation);
       await loadConversations();
+
+      // Collapse search results back into the permanent conversation list so
+      // the sidebar never looks like it is listing arbitrary users.
+      setDmSearchQuery("");
+      setDmSearchResults([]);
     } catch (error) {
       setRoomError(error.message || "Unable to start private chat.");
     } finally {
@@ -553,8 +776,12 @@ export default function App() {
 
   // Select a group room
   async function selectRoom(roomId) {
+    const nextRoomId = String(roomId);
+    const isSameRoom = selectedRoomIdRef.current === nextRoomId;
+
     setActiveChatType("room");
     setSelectedConversation(null);
+    setMobileChatOpen(true);
 
     if (typingTimeoutRef.current) {
       clearTimeout(typingTimeoutRef.current);
@@ -568,19 +795,50 @@ export default function App() {
     setTypingUserIds([]);
     setDetailLoading(true);
     setRoomError("");
-    setMessages([]);
-    setDraft("");
-    setEnteringMessageId(null);
+
+    // Only clear the visible history when actually switching rooms. Re-opening
+    // the same room keeps its messages and triggers a fresh history reload
+    // below, so a refresh or duplicate load can never wipe the conversation.
+    if (!isSameRoom) {
+      setMessages([]);
+      setDraft("");
+      setEnteringMessageId(null);
+    }
 
     try {
-      const [roomData, memberData] = await Promise.all([
-        getRoomById(roomId),
-        getRoomMembers(roomId),
-      ]);
+      const roomData = await getRoomById(roomId);
+
+      if (!roomData?.room?._id) {
+        throw new Error("Room could not be loaded.");
+      }
 
       setSelectedRoom(roomData.room);
-      setRoomMembers(memberData.members || []);
-      setMessages([]);
+
+      const currentUserId = String(
+        currentUser?.id || currentUser?._id || ""
+      );
+      const isMemberNow = (roomData.room.members || []).some(
+        (member) =>
+          String(
+            typeof member === "string" ? member : member?._id
+          ) === currentUserId
+      );
+
+      if (isMemberNow) {
+        try {
+          const memberData = await getRoomMembers(roomId);
+          setRoomMembers(memberData.members || []);
+        } catch {
+          // Member list is optional; room details/history still load.
+          setRoomMembers([]);
+        }
+      } else {
+        setRoomMembers([]);
+      }
+
+      // Always force a re-join + history reload for this selection. This is
+      // what guarantees old group messages are fetched from MongoDB.
+      setRoomHistoryNonce((nonce) => nonce + 1);
     } catch (error) {
       setRoomError(error.message || "Unable to load room details.");
     } finally {
@@ -651,7 +909,7 @@ export default function App() {
     return () => {
       socket.off("connect", joinSelectedRoom);
     };
-  }, [activeChatType, selectedRoom?._id]);
+  }, [activeChatType, selectedRoom?._id, roomHistoryNonce]);
 
   // Group message history and live messages
   useEffect(() => {
@@ -735,7 +993,7 @@ export default function App() {
       socket.off("newMessage", handleNewMessage);
       socket.off("messageError", handleMessageError);
     };
-  }, [currentUser, activeChatType, selectedRoom?._id]);
+  }, [currentUser, activeChatType, selectedRoom?._id, roomHistoryNonce]);
 
   // Private conversation: join, history and live messages
   useEffect(() => {
@@ -747,15 +1005,37 @@ export default function App() {
     }
 
     const conversationId = String(selectedConversation._id);
+    const selfId = String(currentUser?.id || currentUser?._id || "");
 
     function joinPrivateChat() {
       socket.emit("joinPrivateConversation", conversationId);
+    }
+
+    // Mark incoming messages as read. Only emit while the tab is actually
+    // visible so messages are not marked "Seen" on delivery alone.
+    function markConversationRead() {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+
+      socket.emit("markPrivateMessagesRead", { conversationId });
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        markConversationRead();
+      }
     }
 
     function handlePrivateConversationJoined(data) {
       if (String(data?.conversationId) !== conversationId) return;
 
       socket.emit("getPrivateMessageHistory", conversationId);
+      // The conversation is open, so its existing incoming messages are read.
+      markConversationRead();
     }
 
     function handlePrivateMessageHistory(payload = {}) {
@@ -805,6 +1085,32 @@ export default function App() {
       });
 
       setEnteringMessageId(formattedMessage.id);
+
+      // A message that arrives while this conversation is open is read now.
+      if (!formattedMessage.mine) {
+        markConversationRead();
+      }
+    }
+
+    function handlePrivateMessagesRead(payload = {}) {
+      if (String(payload?.conversationId) !== conversationId) return;
+
+      // Ignore our own read receipts: only the other participant reading our
+      // messages should flip them to "Seen".
+      if (String(payload?.readerId) === selfId) return;
+
+      const readAtMs = new Date(payload.readAt).getTime();
+      if (!Number.isFinite(readAtMs)) return;
+
+      setMessages((prev) =>
+        prev.map((item) => {
+          if (!item.mine || item.seen) return item;
+
+          return new Date(item.createdAt).getTime() <= readAtMs
+            ? { ...item, seen: true, readAt: payload.readAt }
+            : item;
+        })
+      );
     }
 
     function handlePrivateMessageError(error) {
@@ -824,9 +1130,17 @@ export default function App() {
       handleNewPrivateMessage
     );
     socket.on(
+      "privateMessagesRead",
+      handlePrivateMessagesRead
+    );
+    socket.on(
       "privateMessageError",
       handlePrivateMessageError
     );
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
 
     if (socket.connected) {
       joinPrivateChat();
@@ -849,9 +1163,20 @@ export default function App() {
         handleNewPrivateMessage
       );
       socket.off(
+        "privateMessagesRead",
+        handlePrivateMessagesRead
+      );
+      socket.off(
         "privateMessageError",
         handlePrivateMessageError
       );
+
+      if (typeof document !== "undefined") {
+        document.removeEventListener(
+          "visibilitychange",
+          handleVisibilityChange
+        );
+      }
     };
   }, [currentUser, activeChatType, selectedConversation]);
 
@@ -1289,17 +1614,35 @@ export default function App() {
   // Authentication loading
   if (authLoading) {
     return (
-      <div className="auth-page">
-        <div className="auth-card">
+      <div className="auth-page auth-loading-page">
+        <div className="auth-loading-card">
+          <div className="brand-mark auth-loading-mark">
+            <Logo size={34} />
+          </div>
           <h2>CHATZO</h2>
-          <p>Checking your session...</p>
+          <p>Checking your session…</p>
+          <div className="auth-loading-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
         </div>
       </div>
     );
   }
 
   if (!currentUser) {
-    return <Auth onLogin={handleLogin} onSignup={handleSignup} />;
+    return (
+      <Auth
+        onLogin={handleLogin}
+        onSignup={handleSignup}
+        theme={theme}
+        themeMode={userSettings.theme || "system"}
+        onThemeChange={(mode) =>
+          applyThemeMode(mode, { persistLocal: true, save: false })
+        }
+      />
+    );
   }
 
   // Identify the other private-chat participant
@@ -1343,7 +1686,14 @@ export default function App() {
 
   // Render app
   return (
-    <div className={`app ${theme}`}>
+    <div
+      className={`app ${theme} sidebar-${
+        userSettings.sidebar || "theme"
+      } nav-${activeNav.toLowerCase()}${
+        mobileChatOpen ? " mobile-chat-open" : ""
+      }`}
+      data-theme-mode={userSettings.theme || "system"}
+    >
       <aside className="rail">
         <div className="brand-mark">
           <Logo size={30} />
@@ -1362,7 +1712,10 @@ export default function App() {
         <button
           className={`rail-btn ${activeNav === "Messages" ? "active" : ""}`}
           title="Messages"
-          onClick={() => setActiveNav("Messages")}
+          onClick={() => {
+            setActiveNav("Messages");
+            setMobileChatOpen(false);
+          }}
         >
           <MessageCircle />
         </button>
@@ -1376,6 +1729,25 @@ export default function App() {
         </button>
 
         <div className="rail-spacer" />
+
+        <button
+          className="rail-btn rail-theme-toggle"
+          title={`Theme: ${
+            userSettings.theme === "system"
+              ? "System"
+              : theme === "dark"
+                ? "Dark"
+                : "Light"
+          }`}
+          aria-label="Toggle color theme"
+          onClick={() =>
+            applyThemeMode(theme === "dark" ? "light" : "dark", {
+              save: true,
+            })
+          }
+        >
+          {theme === "dark" ? <Sun /> : <Moon />}
+        </button>
 
         <button
           className={`rail-btn ${activeNav === "Settings" ? "active" : ""}`}
@@ -1392,7 +1764,7 @@ export default function App() {
         >
           <Avatar
             initials={getInitials(currentUser.name || "User")}
-            color="cyan"
+            color="violet"
           />
         </button>
       </aside>
@@ -1403,6 +1775,8 @@ export default function App() {
           onUpdate={handleProfileUpdate}
           onSettingsChange={handleSettingsChange}
           onLogout={handleLogout}
+          themeMode={userSettings.theme || "system"}
+          resolvedTheme={theme}
         />
       ) : activeNav === "Home" ? (
         <div className="home-page">
@@ -1414,7 +1788,10 @@ export default function App() {
 
             <button
               className="btn btn-primary"
-              onClick={() => setActiveNav("Messages")}
+              onClick={() => {
+                setActiveNav("Messages");
+                setMobileChatOpen(false);
+              }}
             >
               Go to Messages <Send size={16} />
             </button>
@@ -1448,7 +1825,10 @@ export default function App() {
 
               <button
                 className="action-btn"
-                onClick={() => setActiveNav("Messages")}
+                onClick={() => {
+                setActiveNav("Messages");
+                setMobileChatOpen(false);
+              }}
               >
                 <MessageCircle size={18} /> Browse Rooms
               </button>
@@ -1539,7 +1919,10 @@ export default function App() {
 
           <button
             className="btn btn-primary contacts-back"
-            onClick={() => setActiveNav("Messages")}
+            onClick={() => {
+                setActiveNav("Messages");
+                setMobileChatOpen(false);
+              }}
           >
             Back to Messages
           </button>
@@ -1550,7 +1933,7 @@ export default function App() {
             <div className="profile-avatar">
               <Avatar
                 initials={getInitials(currentUser.name || "User")}
-                color="cyan"
+                color="violet"
                 large
               />
             </div>
@@ -1572,7 +1955,10 @@ export default function App() {
 
               <button
                 className="btn btn-outline"
-                onClick={() => setActiveNav("Messages")}
+                onClick={() => {
+                setActiveNav("Messages");
+                setMobileChatOpen(false);
+              }}
                 style={{ width: "100%", marginTop: 8 }}
               >
                 Back to Messages
@@ -1686,6 +2072,17 @@ export default function App() {
               <span>{conversations.length}</span>
             </div>
 
+            {/* DM search field (only searches, doesn't show all users by default) */}
+            <div className="search-box">
+              <Search size={17} />
+
+              <input
+                value={dmSearchQuery}
+                onChange={(e) => handleDmSearch(e.target.value)}
+                placeholder="Search direct messages..."
+              />
+            </div>
+
             <div className="chat-list direct-message-list">
               {conversationsLoading && (
                 <div className="empty-search">
@@ -1747,9 +2144,57 @@ export default function App() {
               {!conversationsLoading && conversations.length === 0 && (
                 <div className="empty-search">
                   No private conversations yet.
-                  Find someone in Contacts to start chatting.
+                  Search for someone above to start chatting.
                 </div>
               )}
+
+              {/* Search results (shown only when a query is entered) */}
+              {dmSearchQuery.trim().length >= 2 && (
+                <div className="section-label">
+                  SEARCH RESULTS
+                  <span>{dmSearchResults.length}</span>
+                </div>
+              )}
+
+              {dmSearchLoading && (
+                <div className="empty-search">Searching users...</div>
+              )}
+
+              {!dmSearchLoading &&
+                dmSearchQuery.trim().length >= 2 &&
+                dmSearchResults.length === 0 && (
+                  <div className="empty-search">
+                    No matching users found.
+                  </div>
+                )}
+
+              {!dmSearchLoading &&
+                dmSearchQuery.trim().length >= 2 &&
+                dmSearchResults.map((user) => (
+                  <button
+                    key={user._id}
+                    className="chat-item"
+                    onClick={() => startPrivateChat(user._id)}
+                  >
+                    <Avatar
+                      initials={getInitials(user.name || "User")}
+                      color="cyan"
+                      online={onlineUserIds.includes(String(user._id))}
+                    />
+
+                    <div className="chat-copy">
+                      <div className="chat-name-row">
+                        <strong>{user.name || "User"}</strong>
+                      </div>
+
+                      <div className="chat-preview">
+                        {onlineUserIds.includes(String(user._id))
+                          ? "Online"
+                          : "New conversation"}
+                      </div>
+                    </div>
+                  </button>
+                ))}
             </div>
 
             <div className="sidebar-footer">
@@ -1931,6 +2376,15 @@ export default function App() {
           {/* Main conversation */}
           <main className="conversation">
             <header className="conversation-header">
+              <button
+                className="icon-btn mobile-back-btn"
+                title="Back to chats"
+                aria-label="Back to chats"
+                onClick={() => setMobileChatOpen(false)}
+              >
+                <ArrowLeft />
+              </button>
+
               <div className="contact-heading">
                 <Avatar
                   initials={selectedInitials}
@@ -1971,16 +2425,13 @@ export default function App() {
 
                 <button
                   className="icon-btn theme-toggle"
-                  title="Toggle theme"
-                  onClick={() => {
-                    const next = theme === "dark" ? "light" : "dark";
-
-                    setTheme(next);
-                    setUserSettings((prev) => ({
-                      ...prev,
-                      theme: next,
-                    }));
-                  }}
+                  title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                  aria-label="Toggle color theme"
+                  onClick={() =>
+                    applyThemeMode(theme === "dark" ? "light" : "dark", {
+                      save: true,
+                    })
+                  }
                 >
                   {theme === "dark" ? <Sun /> : <Moon />}
                 </button>
@@ -1996,7 +2447,7 @@ export default function App() {
             {detailLoading && activeChatType === "room" ? (
               <section
                 ref={messagesAreaRef}
-                className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
+                className={`messages-area bubble-style-${userSettings.bubbleStyle}`}
               >
                 <div className="empty-search">
                   Loading room details...
@@ -2005,7 +2456,7 @@ export default function App() {
             ) : activeChatType === "private" && selectedConversation ? (
               <section
   ref={messagesAreaRef}
-                className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
+                className={`messages-area bubble-style-${userSettings.bubbleStyle}`}
   id="messages-container"
 >
                 <div className="date-divider">
@@ -2078,12 +2529,30 @@ export default function App() {
                             <span>{msg.time}</span>
                           )}
 
-                          {msg.mine && (
-                            <CheckCheck
-                              size={14}
-                              className="read-check"
-                            />
-                          )}
+                          {msg.mine &&
+                            (msg.seen ? (
+                              <span
+                                className="message-seen"
+                                title="Seen by recipient"
+                              >
+                                <CheckCheck
+                                  size={14}
+                                  className="read-check seen"
+                                />
+                                Seen
+                              </span>
+                            ) : (
+                              <span
+                                className="message-sent"
+                                title="Sent"
+                              >
+                                <Check
+                                  size={14}
+                                  className="read-check"
+                                />
+                                Sent
+                              </span>
+                            ))}
                         </div>
                       </div>
                     </div>
@@ -2108,7 +2577,7 @@ export default function App() {
             ) : selectedRoom && activeChatType === "room" ? (
               <section
                 ref={messagesAreaRef}
-                className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
+                className={`messages-area bubble-style-${userSettings.bubbleStyle}`}
               >
                 <div className="message-intro">
                   <div className="intro-icon">
@@ -2249,7 +2718,7 @@ export default function App() {
             ) : (
               <section
                 ref={messagesAreaRef}
-                className={`messages-area bubble-style-${userSettings.bubbleStyle} chat-bg-custom`}
+                className={`messages-area bubble-style-${userSettings.bubbleStyle}`}
               >
                 <div className="message-intro">
                   <div className="intro-icon">

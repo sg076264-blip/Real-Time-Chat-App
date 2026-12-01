@@ -27,6 +27,16 @@ const messageSchema = new mongoose.Schema(
       trim: true,
       maxlength: 2000,
     },
+    // Read receipts for private (1-to-1) messages. `readBy` records exactly
+    // which participants have read the message; `readAt` is the timestamp of
+    // the most recent read. Both are persisted so "Seen" survives refreshes.
+    readBy: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
+    readAt: { type: Date, default: null },
     editedAt: { type: Date, default: null },
     deletedForEveryone: { type: Boolean, default: false },
     deletedFor: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],

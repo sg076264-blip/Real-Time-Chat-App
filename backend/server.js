@@ -50,6 +50,11 @@ const corsOptions = {
 
 const io = new Server(httpServer, { cors: corsOptions });
 
+// Expose Socket.IO server and online-user tracking to route handlers so
+// account deletion can disconnect active Socket.IO connections.
+app.locals.io = io;
+app.locals.onlineUsers = onlineUsers;
+
 // Middleware
 app.use(cors(corsOptions));
 app.use(express.json({ limit: "32kb" }));
@@ -461,6 +466,72 @@ io.on("connection", (socket) => {
 
       socket.emit("privateMessageError", {
         message: "Failed to load private message history",
+      });
+    }
+  });
+
+
+  // MARK PRIVATE MESSAGES AS READ (seen)
+  // Only the intended recipient can mark messages read, and only while they
+  // have the conversation open (joined its private room). A single bulk update
+  // handles all unread messages, and an event is emitted only when something
+  // actually changed.
+  socket.on("markPrivateMessagesRead", async (payload = {}) => {
+    try {
+      const { conversationId } = payload;
+
+      if (!conversationId) return;
+
+      const privateRoomId = `private:${conversationId}`;
+
+      // The reader must have the conversation open.
+      if (!socket.rooms.has(privateRoomId)) {
+        return socket.emit("privateMessageError", {
+          message: "Join the private conversation before marking messages as read",
+        });
+      }
+
+      // Verify the reader is a participant of this conversation.
+      const conversation = await Conversation.findOne({
+        _id: conversationId,
+        participants: socket.userId,
+      });
+
+      if (!conversation) {
+        return socket.emit("privateMessageError", {
+          message: "You are not authorized to access this conversation",
+        });
+      }
+
+      const readAt = new Date();
+
+      // Only messages sent by the other participant, and not already read by
+      // this user, are updated. Sender's own messages are never marked.
+      const result = await Message.updateMany(
+        {
+          conversation: conversation._id,
+          sender: { $ne: socket.userId },
+          readBy: { $ne: socket.userId },
+        },
+        {
+          $set: { readAt },
+          $addToSet: { readBy: socket.userId },
+        }
+      );
+
+      // Nothing new was read — do not emit unnecessary events.
+      if (!result.modifiedCount) return;
+
+      io.to(privateRoomId).emit("privateMessagesRead", {
+        conversationId: String(conversation._id),
+        readerId: userId,
+        readAt: readAt.toISOString(),
+      });
+    } catch (error) {
+      console.error("Mark private messages read error:", error.message);
+
+      socket.emit("privateMessageError", {
+        message: "Failed to update read status",
       });
     }
   });

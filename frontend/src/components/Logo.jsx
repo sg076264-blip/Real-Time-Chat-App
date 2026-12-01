@@ -4,15 +4,15 @@ import React from "react";
  * CHATZO brand logo.
  *
  * A reusable SVG built from the original brand identity:
- * a bright cyan stylized letter "C" combined with a chat bubble.
+ * a stylized letter "C" combined with a chat bubble.
  *
  * Props:
  * - size:   display size in px (default 32)
  * - className: extra CSS classes
- * - color:  accent/cyan color override (default #08B9DF)
+ * - color:  accent color override (default brand Terracotta #E85D4A)
  */
-export default function Logo({ size = 32, className = "", color = "#08B9DF" }) {
-  const darker = color === "#08B9DF" ? "#059AB8" : color;
+export default function Logo({ size = 32, className = "", color = "#E85D4A" }) {
+  const darker = color === "#E85D4A" ? "#C24A3A" : color;
 
   return (
     <svg

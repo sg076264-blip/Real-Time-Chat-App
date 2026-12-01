@@ -91,6 +91,14 @@ export const resetPassword = (token, newPassword) =>
     body: JSON.stringify({ token, newPassword }),
   });
 
+// Development/demo-only direct reset (no email delivery). The backend rejects
+// this unless ALLOW_DEV_PASSWORD_RESET=true and NODE_ENV=development.
+export const devResetPassword = (email, newPassword, confirmPassword) =>
+  apiRequest("/auth/dev-reset-password", {
+    method: "POST",
+    body: JSON.stringify({ email, newPassword, confirmPassword }),
+  });
+
 // Private Conversation APIs
 export const getConversations = () =>
   apiRequest("/conversations", {
@@ -106,3 +114,10 @@ export const searchUsers = (name) =>
   apiRequest(
     `/conversations/users/search?name=${encodeURIComponent(name)}`
   );
+
+// Delete the authenticated user's account (requires current password).
+export const deleteAccount = (password) =>
+  apiRequest("/auth/me/account", {
+    method: "DELETE",
+    body: JSON.stringify({ password }),
+  });

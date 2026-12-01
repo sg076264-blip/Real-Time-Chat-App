@@ -6,11 +6,21 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  Sun,
+  Moon,
+  Monitor,
 } from "lucide-react";
 import Logo from "./components/Logo";
+import { devResetPassword } from "./api";
 import "./auth.css";
 
-export default function Auth({ onLogin, onSignup }) {
+export default function Auth({
+  onLogin,
+  onSignup,
+  theme = "light",
+  themeMode = "system",
+  onThemeChange,
+}) {
   const [mode, setMode] = useState("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -70,9 +80,57 @@ export default function Auth({ onLogin, onSignup }) {
     }
   }
 
+  // Development/demo-only direct reset: email + new password, no email delivery.
   async function handlePasswordReset(e) {
     e.preventDefault();
-    setError("Password reset is not configured yet. Please contact the application administrator.");
+    setError("");
+    setSuccess("");
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+
+    if (
+      !newPassword ||
+      newPassword.length < 8 ||
+      newPassword.length > 128
+    ) {
+      setError("New password must be between 8 and 128 characters.");
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      await devResetPassword(
+        normalizedEmail,
+        newPassword,
+        confirmPassword
+      );
+
+      setMode("login");
+      setPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setEmail(normalizedEmail);
+      setSuccess(
+        "Password reset successfully. You can now log in with your new password."
+      );
+    } catch (err) {
+      setError(
+        err.message || "Unable to reset your password. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
   }
 
   function changeMode(nextMode) {
@@ -95,6 +153,27 @@ export default function Auth({ onLogin, onSignup }) {
 
   return (
     <div className="auth-page">
+      <div className="auth-theme-switch" role="group" aria-label="Color theme">
+        {[
+          { key: "light", label: "Light", icon: <Sun size={15} /> },
+          { key: "dark", label: "Dark", icon: <Moon size={15} /> },
+          { key: "system", label: "System", icon: <Monitor size={15} /> },
+        ].map((option) => (
+          <button
+            key={option.key}
+            type="button"
+            className={themeMode === option.key ? "active" : ""}
+            title={`${option.label} mode`}
+            aria-label={`${option.label} mode`}
+            aria-pressed={themeMode === option.key}
+            onClick={() => onThemeChange?.(option.key)}
+          >
+            {option.icon}
+            <span>{option.label}</span>
+          </button>
+        ))}
+      </div>
+
       <div className="auth-wrap">
         {/* =========================================================
              LEFT — BRAND PANEL

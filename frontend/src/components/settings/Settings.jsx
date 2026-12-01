@@ -28,20 +28,29 @@ import {
   FileCheck,
   Link,
   Send,
+  MessageSquare,
+  CheckCheck,
 } from "lucide-react";
-import { getPreferences, forgotPassword, resetPassword, changePassword } from "../../api";
+import { getPreferences, forgotPassword, resetPassword, changePassword, deleteAccount } from "../../api";
+import {
+  DEFAULT_SENT_MESSAGE_COLOR,
+  SENT_MESSAGE_COLORS,
+  getReadableTextColor,
+  normalizeSentMessageColor,
+} from "../../sentColors";
 import "./settings.css";
 
 /* ------------------------------------------------------------------ */
 /*  Predefined accent colors                                          */
 /* ------------------------------------------------------------------ */
 const ACCENT_COLORS = [
-  { key: "cyan", label: "CHATZO Cyan", value: "#08B9DF" },
-  { key: "blue", label: "Blue", value: "#2563EB" },
-  { key: "purple", label: "Purple", value: "#7E2FCE" },
-  { key: "green", label: "Green", value: "#16A34A" },
-  { key: "pink", label: "Pink", value: "#DB2777" },
-  { key: "orange", label: "Orange", value: "#EA580C" },
+  { key: "teal", label: "Teal", value: "#008080" },
+  { key: "purple", label: "Electric Purple", value: "#9747FF" },
+  { key: "forest", label: "Forest Green", value: "#173D32" },
+  { key: "sage", label: "Sage", value: "#5E8B77" },
+  { key: "sand", label: "Sand", value: "#C7A96F" },
+  { key: "rose", label: "Muted Rose", value: "#B65C7A" },
+  { key: "slate", label: "Slate", value: "#5B6B78" },
 ];
 
 const FONT_SIZES = [
@@ -64,7 +73,14 @@ const THEMES = [
 /* ------------------------------------------------------------------ */
 /*  Settings — main dashboard                                         */
 /* ------------------------------------------------------------------ */
-export default function Settings({ currentUser, onUpdate, onSettingsChange, onLogout }) {
+export default function Settings({
+  currentUser,
+  onUpdate,
+  onSettingsChange,
+  onLogout,
+  themeMode = "system",
+  resolvedTheme = "light",
+}) {
   const [category, setCategory] = useState("account");
 
   /* Account & Profile state */
@@ -101,14 +117,22 @@ export default function Settings({ currentUser, onUpdate, onSettingsChange, onLo
 
   /* Appearance & Themes state */
   const [appearance, setAppearance] = useState({
-    theme: "dark",
-    accentColor: "cyan",
-    customAccent: "#08B9DF",
+    theme: themeMode,
+    accentColor: "teal",
+    customAccent: "#008080",
     bubbleStyle: "rounded",
-    chatBg: "#020D28",
-    sidebar: "dark",
+    sidebar: "theme",
     fontSize: "md",
+    sentMessageColor: DEFAULT_SENT_MESSAGE_COLOR,
   });
+
+  // Keep the Settings appearance state in sync when the theme is changed from
+  // the rail or chat header while this screen is open.
+  useEffect(() => {
+    setAppearance((prev) =>
+      prev.theme === themeMode ? prev : { ...prev, theme: themeMode }
+    );
+  }, [themeMode]);
 
   /* Privacy & Security state */
   const [privacy, setPrivacy] = useState({
@@ -137,6 +161,12 @@ export default function Settings({ currentUser, onUpdate, onSettingsChange, onLo
   /* Logout confirmation state */
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
+  /* Delete Account state */
+  const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
+  const [deleteAccountPassword, setDeleteAccountPassword] = useState("");
+  const [deleteAccountLoading, setDeleteAccountLoading] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState("");
+
   /* Load saved preferences from the backend when the user is available */
   useEffect(() => {
     if (!currentUser) return;
@@ -156,10 +186,18 @@ export default function Settings({ currentUser, onUpdate, onSettingsChange, onLo
           accentColor: prefs.accentColor ?? prev.accentColor,
           customAccent: prefs.customAccent ?? prev.customAccent,
           bubbleStyle: prefs.bubbleStyle ?? prev.bubbleStyle,
-          chatBg: prefs.chatBg ?? prev.chatBg,
           sidebar: prefs.sidebar ?? prev.sidebar,
           fontSize: prefs.fontSize ?? prev.fontSize,
+          sentMessageColor: normalizeSentMessageColor(
+            prefs.sentMessageColor ?? prev.sentMessageColor
+          ),
         }));
+
+        // Keep the app-level theme in sync when this screen is the first place
+        // the saved preference is loaded after a fresh login.
+        if (prefs.theme && onSettingsChange) {
+          onSettingsChange("appearance", { theme: prefs.theme });
+        }
 
         // Privacy
         setPrivacy((prev) => ({
@@ -336,6 +374,30 @@ export default function Settings({ currentUser, onUpdate, onSettingsChange, onLo
     if (field === "confirm") setRpShowConfirm((prev) => !prev);
   };
 
+  const openDeleteAccountConfirm = () => {
+    setDeleteAccountPassword("");
+    setDeleteAccountLoading(false);
+    setDeleteAccountError("");
+    setShowDeleteAccountConfirm(true);
+  };
+
+  const handleDeleteAccount = async (e) => {
+    e.preventDefault();
+    setDeleteAccountError("");
+    setDeleteAccountLoading(true);
+
+    try {
+      await deleteAccount(deleteAccountPassword);
+
+      // Deletion succeeded on the server. Clear session and redirect to login.
+      localStorage.removeItem("chatzoToken");
+      if (onLogout) onLogout();
+    } catch (err) {
+      setDeleteAccountError(err.message || "Failed to delete account.");
+      setDeleteAccountLoading(false);
+    }
+  };
+
   const togglePrivacy = (key) => {
     setPrivacy((prev) => {
       const next = { ...prev, [key]: !prev[key] };
@@ -360,9 +422,21 @@ export default function Settings({ currentUser, onUpdate, onSettingsChange, onLo
     });
   };
 
+  const handleSentMessageColorChange = useCallback(
+    (color) => {
+      const nextColor = normalizeSentMessageColor(color);
+      setAppearance((prev) => ({ ...prev, sentMessageColor: nextColor }));
+      if (onSettingsChange) {
+        onSettingsChange("appearance", { sentMessageColor: nextColor });
+      }
+    },
+    [onSettingsChange]
+  );
+
   const categories = [
     { key: "account", label: "Account & Profile", icon: <User size={16} /> },
     { key: "appearance", label: "Appearance & Themes", icon: <Palette size={16} /> },
+    { key: "chatAppearance", label: "Chat Appearance", icon: <MessageSquare size={16} /> },
     { key: "privacy", label: "Privacy & Security", icon: <Shield size={16} /> },
     { key: "notifications", label: "Notifications", icon: <Bell size={16} /> },
     { key: "chat", label: "Chat Preferences", icon: <Type size={16} /> },
@@ -385,10 +459,10 @@ export default function Settings({ currentUser, onUpdate, onSettingsChange, onLo
                   fill="none"
                   xmlns="http://www.w3.org/2000/svg"
                 >
-                  <rect x="8" y="14" width="46" height="40" rx="13" fill="#08B9DF" />
+                  <rect x="8" y="14" width="46" height="40" rx="13" fill="#E85D4A" />
                   <path
                     d="M30 54 L44 54 L46 62 L28 54 Z"
-                    fill="#08B9DF"
+                    fill="#E85D4A"
                   />
                   <path
                     d="M16 24 C16 24 16 40 26 40 C30 40 30 24 30 24 L34 24 C38 24 40 26 40 28 C40 40 32 46 26 46 C20 46 16 40 16 40 Z"
@@ -448,17 +522,23 @@ export default function Settings({ currentUser, onUpdate, onSettingsChange, onLo
               {categories.find((c) => c.key === category)?.label}
             </h1>
             <p className="content-desc">
-              Update your {category === "account" ? "profile" : category === "appearance" ? "theme" : category === "privacy" ? "privacy" : category === "notifications" ? "notifications" : category === "chat" ? "chat" : category === "storage" ? "storage" : "help"} settings.
+              Update your {category === "account" ? "profile" : category === "appearance" ? "theme" : category === "chatAppearance" ? "outgoing message colours" : category === "privacy" ? "privacy" : category === "notifications" ? "notifications" : category === "chat" ? "chat" : category === "storage" ? "storage" : "help"} settings.
             </p>
           </div>
 
           <div className="content-body">
             {category === "account" && <AccountSection profile={profile} onChange={handleInput} onSave={saveAccount} onChangePassword={openChangePasswordModal} />}
-            {category === "appearance" && <AppearanceSection appearance={appearance} onChange={setAppearance} onSettingsChange={onSettingsChange} accentColors={ACCENT_COLORS} />}
+            {category === "appearance" && <AppearanceSection appearance={appearance} onChange={setAppearance} onSettingsChange={onSettingsChange} accentColors={ACCENT_COLORS} resolvedTheme={resolvedTheme} />}
+            {category === "chatAppearance" && (
+              <ChatAppearanceSection
+                value={appearance.sentMessageColor}
+                onChange={handleSentMessageColorChange}
+              />
+            )}
             {category === "privacy" && <PrivacySection privacy={privacy} onChange={setPrivacy} toggle={togglePrivacy} onSettingsChange={onSettingsChange} />}
             {category === "notifications" && <NotificationSection notifications={notifications} onChange={setNotifications} toggle={toggleNotification} />}
             {category === "chat" && <ChatPrefsSection prefs={chatPrefs} onChange={setChatPrefs} toggle={toggleChatPref} />}
-            {category === "storage" && <StorageSection />}
+            {category === "storage" && <StorageSection onDeleteAccount={openDeleteAccountConfirm} />}
             {category === "help" && <HelpSection />}
           </div>
 
@@ -673,6 +753,56 @@ export default function Settings({ currentUser, onUpdate, onSettingsChange, onLo
             </div>
           </div>
         )}
+
+        {showDeleteAccountConfirm && (
+          <div className="auth-modal">
+            <div className="auth-modal-card">
+              <button className="auth-modal-close" onClick={() => setShowDeleteAccountConfirm(false)}>&times;</button>
+              <h3>Delete Account</h3>
+              <p style={{ marginBottom: 20, color: "var(--muted)", fontSize: "13px", lineHeight: "1.5" }}>
+                Deleting your account is permanent. Your account, profile, preferences,
+                all messages you authored, and your private conversations will be
+                removed. Messages sent by other users in rooms will be preserved.
+              </p>
+              <form onSubmit={handleDeleteAccount}>
+                {deleteAccountError && <div className="auth-error">{deleteAccountError}</div>}
+                <div className="form-group">
+                  <label className="form-label">Confirm your password</label>
+                  <div className="auth-input password-input">
+                    <Lock size={18} />
+                    <input
+                      type="password"
+                      value={deleteAccountPassword}
+                      onChange={(e) => setDeleteAccountPassword(e.target.value)}
+                      placeholder="••••••••"
+                      required
+                    />
+                  </div>
+                  <p className="form-hint">We need your password to confirm this action.</p>
+                </div>
+                <div style={{ display: "flex", gap: "10px", marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => setShowDeleteAccountConfirm(false)}
+                    disabled={deleteAccountLoading}
+                    style={{ flex: 1 }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={deleteAccountLoading}
+                    style={{ flex: 1 }}
+                  >
+                    {deleteAccountLoading ? "Deleting..." : "Delete Account"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -798,13 +928,23 @@ function AccountSection({ profile, onChange, onSave, onChangePassword }) {
 /* ------------------------------------------------------------------ */
 /*  Appearance & Themes Section                                       */
 /* ------------------------------------------------------------------ */
-function AppearanceSection({ appearance, onChange, onSettingsChange, accentColors }) {
+function AppearanceSection({
+  appearance,
+  onChange,
+  onSettingsChange,
+  accentColors,
+}) {
+  const commit = (next) => {
+    onChange(next);
+    if (onSettingsChange) onSettingsChange("appearance", next);
+  };
+
   return (
     <section className="settings-section">
       <div className="section-card">
         <div className="card-header">
           <h2>Appearance &amp; Themes</h2>
-          <p>Customize how CHATZO looks.</p>
+          <p>Customize how CHATZO looks across every screen.</p>
         </div>
 
         {/* Theme mode */}
@@ -816,12 +956,9 @@ function AppearanceSection({ appearance, onChange, onSettingsChange, accentColor
               return (
                 <button
                   key={t.key}
+                  type="button"
                   className={`theme-option ${isActive ? "active" : ""}`}
-                  onClick={() => {
-                    const next = { ...appearance, theme: t.key };
-                    onChange(next);
-                    if (onSettingsChange) onSettingsChange("appearance", next);
-                  }}
+                  onClick={() => commit({ ...appearance, theme: t.key })}
                   title={t.label}
                 >
                   {t.icon}
@@ -830,24 +967,32 @@ function AppearanceSection({ appearance, onChange, onSettingsChange, accentColor
               );
             })}
           </div>
+          <p className="form-hint">
+            System follows your device&apos;s Light or Dark preference and
+            updates automatically.
+          </p>
         </div>
 
         {/* Accent color */}
         <div className="form-group">
-          <label className="form-label">Accent color</label>
+          <label className="form-label">Accent highlight</label>
           <div className="color-picker">
             {accentColors.map((c) => {
               const isActive = appearance.accentColor === c.key;
               return (
                 <button
                   key={c.key}
+                  type="button"
                   className={`color-chip ${isActive ? "active" : ""}`}
-                  onClick={() => {
-                    const next = { ...appearance, accentColor: c.key, customAccent: c.value };
-                    onChange(next);
-                    if (onSettingsChange) onSettingsChange("appearance", next);
-                  }}
+                  onClick={() =>
+                    commit({
+                      ...appearance,
+                      accentColor: c.key,
+                      customAccent: c.value,
+                    })
+                  }
                   title={c.label}
+                  aria-label={c.label}
                   style={{ backgroundColor: c.value }}
                 >
                   {isActive ? <CheckMark size={14} color="white" /> : null}
@@ -855,29 +1000,38 @@ function AppearanceSection({ appearance, onChange, onSettingsChange, accentColor
               );
             })}
             <button
-              className={`color-chip custom ${appearance.accentColor === "custom" ? "active" : ""}`}
-              onClick={() => {
-                const next = { ...appearance, accentColor: "custom" };
-                onChange(next);
-                if (onSettingsChange) onSettingsChange("appearance", next);
-              }}
+              type="button"
+              className={`color-chip custom ${
+                appearance.accentColor === "custom" ? "active" : ""
+              }`}
+              onClick={() =>
+                commit({ ...appearance, accentColor: "custom" })
+              }
               title="Custom color"
               style={{ backgroundColor: appearance.customAccent }}
             >
               <input
                 type="color"
                 value={appearance.customAccent}
-                onChange={(e) => {
-                  const next = { ...appearance, customAccent: e.target.value, accentColor: "custom" };
-                  onChange(next);
-                  if (onSettingsChange) onSettingsChange("appearance", next);
-                }}
+                onChange={(e) =>
+                  commit({
+                    ...appearance,
+                    customAccent: e.target.value,
+                    accentColor: "custom",
+                  })
+                }
                 className="sr-only color-input"
+                aria-label="Choose a custom accent color"
               />
-              {appearance.accentColor === "custom" ? <CheckMark size={14} color="white" /> : null}
+              {appearance.accentColor === "custom" ? (
+                <CheckMark size={14} color="white" />
+              ) : null}
             </button>
           </div>
-          <p className="form-hint">The CHATZO brand stays recognizable across themes.</p>
+          <p className="form-hint">
+            Teal is the Light Mode signature accent, while Dark Mode uses Mint.
+            Forest Green and Terracotta complete the CHATZO brand palette.
+          </p>
         </div>
 
         {/* Chat bubble style */}
@@ -889,8 +1043,11 @@ function AppearanceSection({ appearance, onChange, onSettingsChange, accentColor
               return (
                 <button
                   key={b.key}
+                  type="button"
                   className={`bubble-option ${isActive ? "active" : ""}`}
-                  onClick={() => onChange({ ...appearance, bubbleStyle: b.key })}
+                  onClick={() =>
+                    commit({ ...appearance, bubbleStyle: b.key })
+                  }
                 >
                   <div className={`bubble-preview ${b.key}`} />
                   <span>{b.label}</span>
@@ -905,29 +1062,18 @@ function AppearanceSection({ appearance, onChange, onSettingsChange, accentColor
           <label className="form-label">Sidebar appearance</label>
           <select
             value={appearance.sidebar}
-            onChange={(e) => {
-              const next = { ...appearance, sidebar: e.target.value };
-              onChange(next);
-              if (onSettingsChange) onSettingsChange("appearance", next);
-            }}
+            onChange={(e) =>
+              commit({ ...appearance, sidebar: e.target.value })
+            }
             className="form-select"
           >
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
+            <option value="theme">Match theme</option>
+            <option value="forest">Deep forest</option>
+            <option value="sand">Warm sand</option>
           </select>
-        </div>
-
-        {/* Chat background */}
-        <div className="form-group">
-          <label className="form-label">Chat background</label>
-          <div className="input-wrap">
-            <input
-              type="color"
-              value={appearance.chatBg}
-              onChange={(e) => onChange({ ...appearance, chatBg: e.target.value })}
-              className="bg-color-input"
-            />
-          </div>
+          <p className="form-hint">
+            Override the sidebar tint without changing the rest of the theme.
+          </p>
         </div>
 
         {/* Font size */}
@@ -939,14 +1085,108 @@ function AppearanceSection({ appearance, onChange, onSettingsChange, accentColor
               return (
                 <button
                   key={f.key}
+                  type="button"
                   className={`font-option ${isActive ? "active" : ""}`}
-                  onClick={() => onChange({ ...appearance, fontSize: f.key })}
+                  onClick={() =>
+                    commit({ ...appearance, fontSize: f.key })
+                  }
                 >
                   {f.label}
                 </button>
               );
             })}
           </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Chat Appearance Section                                           */
+/* ------------------------------------------------------------------ */
+function ChatAppearanceSection({ value, onChange }) {
+  const selected = normalizeSentMessageColor(value);
+  const previewText = getReadableTextColor(selected);
+
+  return (
+    <section className="settings-section">
+      <div className="section-card">
+        <div className="card-header">
+          <h2>Sent Message Color</h2>
+          <p>
+            Customize the color of your outgoing message bubbles. Incoming
+            messages keep the palette of the active theme.
+          </p>
+        </div>
+
+        <div
+          className="sent-color-grid"
+          role="radiogroup"
+          aria-label="Sent message color"
+        >
+          {SENT_MESSAGE_COLORS.map((color) => {
+            const isActive =
+              selected.toLowerCase() === color.value.toLowerCase();
+            const checkColor = getReadableTextColor(color.value);
+
+            return (
+              <button
+                key={color.key}
+                type="button"
+                role="radio"
+                aria-checked={isActive}
+                className={`sent-color-option ${isActive ? "active" : ""}`}
+                onClick={() => onChange(color.value)}
+                title={color.label}
+              >
+                <span
+                  className="sent-color-dot"
+                  style={{ backgroundColor: color.value }}
+                >
+                  {isActive ? <CheckMark size={14} color={checkColor} /> : null}
+                </span>
+                <span className="sent-color-copy">
+                  <span className="sent-color-name">{color.label}</span>
+                  <span className="sent-color-hex">{color.value}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="sent-preview">
+          <span className="sent-preview-label">Live preview</span>
+          <div className="sent-preview-row">
+            <div
+              className="sent-preview-bubble"
+              style={{ backgroundColor: selected, color: previewText }}
+            >
+              <span>This is how your outgoing messages will look.</span>
+              <span className="sent-preview-meta" style={{ color: previewText }}>
+                Now
+                <CheckCheck size={15} />
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="sent-color-actions">
+          <p className="form-hint">
+            Your choice is saved to your account and applies to personal, group
+            and room messages.
+          </p>
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={() => onChange(DEFAULT_SENT_MESSAGE_COLOR)}
+            disabled={
+              selected.toLowerCase() ===
+              DEFAULT_SENT_MESSAGE_COLOR.toLowerCase()
+            }
+          >
+            Reset to default
+          </button>
         </div>
       </div>
     </section>
@@ -1159,21 +1399,28 @@ function ChatPrefsSection({ prefs, onChange, toggle }) {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Storage & Data Section (Coming Soon placeholders)                 */
+/*  Storage & Data Section (Delete Account)                           */
 /* ------------------------------------------------------------------ */
-function StorageSection() {
+function StorageSection({ onDeleteAccount }) {
   return (
     <section className="settings-section">
-      <div className="section-card">
+      <div className="section-card danger-section">
         <div className="card-header">
-          <h2>Storage &amp; Data</h2>
-          <p>Manage your data and storage usage.</p>
+          <h2>Delete Account</h2>
+          <p>Permanently delete your CHATZO account and all associated data.</p>
         </div>
-        <div className="coming-soon-card">
-          <Database size={32} className="cs-icon" />
-          <h3>Media &amp; storage</h3>
-          <p>Uploaded media usage and cache management will appear here once media tracking is implemented.</p>
-          <p className="cs-note">No storage statistics are tracked yet.</p>
+        <div className="form-stack">
+          <p className="form-hint" style={{ marginBottom: 16 }}>
+            This action cannot be undone. Your messages, profile, preferences,
+            and private conversations will be permanently removed.
+          </p>
+          <button
+            className="btn btn-danger"
+            onClick={onDeleteAccount}
+            style={{ width: "100%" }}
+          >
+            Delete Account
+          </button>
         </div>
       </div>
     </section>
@@ -1253,7 +1500,7 @@ function HelpItem({ label, desc, icon, href }) {
   );
 }
 
-function CheckMark({ size = 14, color = "#08B9DF" }) {
+function CheckMark({ size = 14, color = "#E85D4A" }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
       <polyline points="20 6 9 17 4 12" />

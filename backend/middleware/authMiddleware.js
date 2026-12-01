@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
+const RevokedToken = require("../models/revokedToken");
 
-const protect = (req, res, next) => {
+const protect = async (req, res, next) => {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
     return res.status(503).json({
@@ -27,6 +28,16 @@ const protect = (req, res, next) => {
         message: "Invalid authentication token",
       });
     }
+
+    // Reject tokens that have been explicitly revoked (e.g. account deletion).
+    const isRevoked = await RevokedToken.exists({ token });
+    if (isRevoked) {
+      return res.status(401).json({
+        success: false,
+        message: "Token has been revoked. Please log in again.",
+      });
+    }
+
     req.user = decoded;
     return next();
   } catch {

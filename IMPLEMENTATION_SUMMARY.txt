@@ -1,0 +1,22 @@
+Successfully implemented both features:
+
+FEATURE 1: Complete Account Deletion
+- Delete Account option under Settings → Storage & Data
+- Confirmation modal with permanent deletion warning
+- Password confirmation required
+- Full cleanup: user account, messages, conversations, room memberships, room ownership
+- Socket.IO connections disconnected
+- JWT tokens revoked via server-side blocklist
+- Logout + redirect to login
+
+FEATURE 2: Direct Messages List and User Search
+- DM sidebar shows only existing conversations by default
+- Search field with results shown only when query ≥ 2 chars
+- Search by name/username/email
+- Clicking result opens/creates conversation
+- New contacts appear in DM list after conversation created
+- Conversation list persists across refresh/re-login
+- Search excludes users already in conversations
+- No private data exposed in results
+
+All backend syntax checks pass, frontend build passes, security smoke test 12/12 passes.

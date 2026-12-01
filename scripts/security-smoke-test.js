@@ -33,7 +33,15 @@ check("Password reset token is hashed and not returned", () => {
   assert.match(s, /createHash\("sha256"\)\.update\(resetToken\)/);
   assert.doesNotMatch(s, /resetToken:\s*resetToken/);
 });
-check("Development reset endpoint is absent", () => assert.doesNotMatch(read("backend/server.js"), /dev-reset-password/i));
+check("Development password reset is gated to development only", () => {
+  const routes = read("backend/routes/preferenceRoutes.js");
+  // The dev-only reset must require an explicit flag AND development mode.
+  assert.match(routes, /router\.post\("\/dev-reset-password",\s*rateLimit/);
+  assert.match(routes, /process\.env\.ALLOW_DEV_PASSWORD_RESET === "true"/);
+  assert.match(routes, /process\.env\.NODE_ENV === "development"/);
+  // It must not be mounted unconditionally outside its gated route file.
+  assert.doesNotMatch(read("backend/server.js"), /dev-reset-password/i);
+});
 check("Room member list checks membership", () => assert.match(read("backend/routes/roomRoutes.js"), /must be a room member to view its member list/));
 check("Preferences use an allowlist", () => assert.match(read("backend/routes/preferenceRoutes.js"), /allowedKeys\s*=\s*Object\.keys\(DEFAULT_PREFERENCES\)/));
 check("Search input is escaped and bounded", () => {

@@ -95,9 +95,15 @@ router.get("/users/search", authMiddleware, async (req, res) => {
     }
 
     const escapedSearch = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    // Search by name or email (email acts as a username lookup). Never return
+    // passwords, tokens, or unnecessary private fields in results.
     const users = await User.find({
       _id: { $ne: req.user.id },
-      name: { $regex: escapedSearch, $options: "i" },
+      $or: [
+        { name: { $regex: escapedSearch, $options: "i" } },
+        { email: { $regex: escapedSearch, $options: "i" } },
+      ],
     })
       .select("_id name avatar")
       .limit(10);
@@ -121,7 +127,7 @@ router.get("/", authMiddleware, async (req, res) => {
     const conversations = await Conversation.find({
       participants: currentUserId,
     })
-      .populate("participants", "name email")
+      .populate("participants", "name avatar")
       .sort({ updatedAt: -1 });
 
     return res.status(200).json({

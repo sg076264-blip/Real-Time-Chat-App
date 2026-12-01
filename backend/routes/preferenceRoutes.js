@@ -9,13 +9,14 @@ const router = express.Router();
 
 // Default preferences shape used when a user has no stored preferences.
 const DEFAULT_PREFERENCES = {
-  theme: "dark",
-  accentColor: "cyan",
-  customAccent: "#08B9DF",
+  theme: "system",
+  accentColor: "teal",
+  customAccent: "#008080",
   bubbleStyle: "rounded",
-  chatBg: "#020D28",
-  sidebar: "dark",
+  chatBg: "theme",
+  sidebar: "theme",
   fontSize: "md",
+  sentMessageColor: "#E85D4A",
   onlineStatus: true,
   lastSeen: true,
   profileVisibility: "everyone",
@@ -34,6 +35,61 @@ const DEFAULT_PREFERENCES = {
   },
 };
 
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+// Normalise stored preferences without discarding user customisations.
+// The central chat surface is theme-driven now, so legacy dark chat
+// backgrounds are collapsed to "theme". Missing/invalid sent-message colours
+// fall back to the Terracotta default.
+function normalizePreferences(rawPreferences) {
+  const stored =
+    rawPreferences && typeof rawPreferences === "object"
+      ? rawPreferences
+      : {};
+
+  const merged = {
+    ...DEFAULT_PREFERENCES,
+    ...stored,
+    notifications: {
+      ...DEFAULT_PREFERENCES.notifications,
+      ...(stored.notifications && typeof stored.notifications === "object"
+        ? Object.fromEntries(
+            Object.entries(stored.notifications).filter(([key]) =>
+              Object.hasOwn(DEFAULT_PREFERENCES.notifications, key)
+            )
+          )
+        : {}),
+    },
+    chatPrefs: {
+      ...DEFAULT_PREFERENCES.chatPrefs,
+      ...(stored.chatPrefs && typeof stored.chatPrefs === "object"
+        ? Object.fromEntries(
+            Object.entries(stored.chatPrefs).filter(([key]) =>
+              Object.hasOwn(DEFAULT_PREFERENCES.chatPrefs, key)
+            )
+          )
+        : {}),
+    },
+  };
+
+  if (!["light", "dark", "system"].includes(merged.theme)) {
+    merged.theme = DEFAULT_PREFERENCES.theme;
+  }
+
+  // The central conversation surface is always driven by the active theme.
+  // Any legacy per-user chat background (navy, custom hex, "dark", etc.) is
+  // collapsed to "theme" so it can never override Light or Dark Mode.
+  if (merged.chatBg !== "theme") {
+    merged.chatBg = "theme";
+  }
+
+  if (!HEX_COLOR.test(String(merged.sentMessageColor || ""))) {
+    merged.sentMessageColor = DEFAULT_PREFERENCES.sentMessageColor;
+  }
+
+  return merged;
+}
+
 // GET /api/auth/preferences — load the authenticated user's preferences
 router.get("/preferences", protect, async (req, res) => {
   try {
@@ -48,7 +104,7 @@ router.get("/preferences", protect, async (req, res) => {
       });
     }
 
-    const preferences = user.preferences || DEFAULT_PREFERENCES;
+    const preferences = normalizePreferences(user.preferences);
 
     return res.status(200).json({
       success: true,
@@ -91,24 +147,27 @@ router.put("/preferences", protect, async (req, res) => {
       Object.entries(preferences).filter(([key]) => allowedKeys.includes(key))
     );
 
-    const mergedPreferences = {
-      ...DEFAULT_PREFERENCES,
+    // Merge against the stored preferences (not just defaults) so a client
+    // that saves a single key can never reset unrelated settings.
+    const existingPreferences = normalizePreferences(user.preferences);
+    const mergedPreferences = normalizePreferences({
+      ...existingPreferences,
       ...safePreferences,
       notifications: {
-        ...DEFAULT_PREFERENCES.notifications,
-        ...(safePreferences.notifications && typeof safePreferences.notifications === "object"
-          ? Object.fromEntries(Object.entries(safePreferences.notifications).filter(([key]) =>
-              Object.hasOwn(DEFAULT_PREFERENCES.notifications, key)))
+        ...existingPreferences.notifications,
+        ...(safePreferences.notifications &&
+        typeof safePreferences.notifications === "object"
+          ? safePreferences.notifications
           : {}),
       },
       chatPrefs: {
-        ...DEFAULT_PREFERENCES.chatPrefs,
-        ...(safePreferences.chatPrefs && typeof safePreferences.chatPrefs === "object"
-          ? Object.fromEntries(Object.entries(safePreferences.chatPrefs).filter(([key]) =>
-              Object.hasOwn(DEFAULT_PREFERENCES.chatPrefs, key)))
+        ...existingPreferences.chatPrefs,
+        ...(safePreferences.chatPrefs &&
+        typeof safePreferences.chatPrefs === "object"
+          ? safePreferences.chatPrefs
           : {}),
       },
-    };
+    });
 
     user.preferences = mergedPreferences;
     await user.save();
@@ -290,6 +349,83 @@ router.post("/forgot-password", rateLimit({ max: 5 }), async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server error while processing password reset request",
+    });
+  }
+});
+
+// Development/demo-only direct password reset.
+//
+// SECURITY: resetting a password with only the registered email is NOT safe
+// identity verification. This path must never be enabled in production. It is
+// available only when the operator explicitly opts in with
+// ALLOW_DEV_PASSWORD_RESET=true and NODE_ENV=development.
+function isDevPasswordResetEnabled() {
+  return (
+    process.env.ALLOW_DEV_PASSWORD_RESET === "true" &&
+    process.env.NODE_ENV === "development"
+  );
+}
+
+// POST /api/auth/dev-reset-password — development/demo-only direct reset.
+// Reuses the same bcrypt hashing (cost 10) and User collection as signup.
+router.post("/dev-reset-password", rateLimit({ max: 15 }), async (req, res) => {
+  // In production this responds like a missing route so the insecure method is
+  // not even discoverable.
+  if (!isDevPasswordResetEnabled()) {
+    return res.status(404).json({
+      success: false,
+      message: "Not found",
+    });
+  }
+
+  try {
+    const { email, newPassword, confirmPassword } = req.body;
+
+    const normalizedEmail =
+      typeof email === "string" ? email.trim().toLowerCase() : "";
+
+    // Validate email, password length and confirmation on the server too.
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
+      typeof newPassword !== "string" ||
+      newPassword.length < 8 ||
+      newPassword.length > 128 ||
+      typeof confirmPassword !== "string" ||
+      confirmPassword !== newPassword
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Enter a valid email and matching passwords of 8–128 characters.",
+      });
+    }
+
+    const user = await User.findOne({ email: normalizedEmail });
+
+    // Generic response so registered emails cannot be enumerated.
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: "Unable to reset the password for this account.",
+      });
+    }
+
+    // Same hashing method and cost as signup.
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.resetPasswordToken = "";
+    user.resetPasswordExpires = null;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message:
+        "Password reset successfully. You can now log in with your new password.",
+    });
+  } catch (error) {
+    console.error("Dev reset password error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to reset the password right now.",
     });
   }
 });

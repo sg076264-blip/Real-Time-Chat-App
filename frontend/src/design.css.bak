@@ -1,0 +1,482 @@
+/* =========================================================
+   CHATZO — Forest Green brand identity
+   Light: Warm & Social (sand ivory · terracotta · teal)
+   Dark:  Forest Green · Deep Graphite · Terracotta · Sage · Mint
+   ========================================================= */
+
+/* ------------------------------------------------------------------
+   Design tokens — Light (Warm & Social)
+   ------------------------------------------------------------------ */
+:root {
+  --forest: #173d32;
+  --deep-forest: #10251f;
+  --sand: #f5efe6;
+  --ivory: #faf8f5;
+
+  /* Brand identity (shared) */
+  --brand-terracotta: #e85d4a;
+  --brand-forest: #19392f;
+  --brand-deep-green: #24513d;
+  --brand-secondary-green: #315b46;
+  --brand-sage: #84a98c;
+  --brand-mint: #84fcc4;
+
+  /* Core surfaces */
+  --bg-primary: #faf8f5;
+  --bg-secondary: #f5efe6;
+  --bg-surface: #f5efe6;
+  --bg-elevated: #ffffff;
+  --bg: #faf8f5;
+  --chat-surface: #faf8f5;
+  --sidebar-bg: #f5efe6;
+  --sidebar-surface: #fffaf3;
+  --rail-bg: #f5efe6;
+  --header-bg: #f5efe6;
+  --composer-bg: #ffffff;
+
+  /* Text */
+  --text-primary: #231f20;
+  --text-secondary: #6b6560;
+  --text-muted: #8a837c;
+
+  /* Borders */
+  --border-color: #e7dfd3;
+  --border-muted: #eee7dc;
+  --border-strong: #d9cfc0;
+
+  /* Brand accent */
+  --accent-primary: #008080;
+  --accent-primary-strong: #006666;
+  --accent-soft: rgba(0, 128, 128, 0.12);
+  --accent-ring: rgba(0, 128, 128, 0.28);
+
+  /* Interaction */
+  --hover-bg: #f0e7db;
+  --selected-bg: #ece2d4;
+
+  /* Messages */
+  --message-sent: #e85d4a;
+  --message-sent-text: #ffffff;
+  --message-received: #f5efe6;
+  --message-received-text: #231f20;
+  --message-received-border: #e7dfd3;
+  --message-meta: #8a837c;
+
+  /* Status */
+  --success: #2f7d5b;
+  --success-soft: rgba(47, 125, 91, 0.12);
+  --warning: #a9761c;
+  --warning-soft: rgba(169, 118, 28, 0.12);
+  --error: #b93f38;
+  --error-soft: rgba(185, 63, 56, 0.1);
+  --error-border: rgba(185, 63, 56, 0.28);
+
+  /* Depth */
+  --shadow-color: rgba(35, 31, 32, 0.1);
+  --shadow-sm: 0 4px 14px rgba(35, 31, 32, 0.06);
+  --shadow-md: 0 12px 34px rgba(35, 31, 32, 0.09);
+  --shadow-lg: 0 24px 70px rgba(35, 31, 32, 0.12);
+  --overlay-backdrop: rgba(18, 21, 28, 0.55);
+
+  /* Subtle warm grid for non-chat surfaces (settings/auth). */
+  --grid-line: rgba(35, 31, 32, 0.025);
+  --grid-line-strong: rgba(35, 31, 32, 0.05);
+
+  /* Typography & shape */
+  --font-body: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Sora", "Inter", system-ui, sans-serif;
+
+  --radius-xs: 8px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+
+  /* Legacy aliases consumed by the existing component styles. */
+  --rail: var(--rail-bg);
+  --panel: var(--header-bg);
+  --surface: var(--bg-surface);
+  --surface2: var(--bg-elevated);
+  --surface-hover: var(--hover-bg);
+  --border: var(--border-color);
+  --text: var(--text-primary);
+  --muted: var(--text-secondary);
+  --subtle: var(--text-muted);
+  --accent: var(--accent-primary);
+  --cyan: var(--accent-primary);
+  --primary: var(--brand-terracotta);
+  --bubble: var(--message-received);
+  --shadow: var(--shadow-lg);
+
+  /* Accent hooks used by legacy component CSS. They resolve against the
+     active theme so the default accent follows Light/Dark automatically.
+     App.jsx only overrides these inline when the user picks a custom accent. */
+  --chatzo-accent: var(--accent-primary);
+  --chatzo-cyan: var(--accent-primary);
+
+  /* Outgoing bubble colour is overridden inline by App.jsx from the user
+     preference; these are the safe defaults. */
+  --chatzo-sent-bubble: var(--message-sent);
+  --chatzo-sent-text: var(--message-sent-text);
+}
+
+/* ------------------------------------------------------------------
+   Dark mode — Forest Green identity over Deep Graphite
+   ------------------------------------------------------------------ */
+[data-theme="dark"] {
+  /* Application surfaces are Forest Green; the conversation stays graphite. */
+  --bg-primary: #12151c;
+  --bg-secondary: #102B23;
+  --bg-surface: #19392F;
+  --bg-elevated: #24513d;
+  --bg: #12151c;
+  --chat-surface: #12151c;
+  --sidebar-bg: #102B23;
+  --sidebar-surface: #19392F;
+  --rail-bg: #102B23;
+  --header-bg: #102B23;
+  --composer-bg: #102B23;
+
+  --forest-green: #19392f;
+  --deep-green: #24513d;
+  --secondary-green: #315b46;
+  --sage-green: #84a98c;
+  --mint-accent: #84fcc4;
+
+  --text-primary: #f5f5f0;
+  --text-secondary: #b5c0ba;
+  --text-muted: #b5c0ba;
+
+  --border-color: #315044;
+  --border-muted: #315044;
+  --border-strong: #3f5b4d;
+
+  --accent-primary: #84fcc4;
+  --accent-primary-strong: #5fe3a8;
+  --accent-soft: rgba(132, 252, 196, 0.14);
+  --accent-ring: rgba(132, 252, 196, 0.3);
+
+  --hover-bg: #24513d;
+  --selected-bg: #24513d;
+
+  --message-sent: #e85d4a;
+  --message-sent-text: #ffffff;
+  --message-received: #262b36;
+  --message-received-text: #e5e7eb;
+  --message-received-border: #315044;
+  --message-meta: #aeb5c1;
+
+  --success: #84fcc4;
+  --success-soft: rgba(132, 252, 196, 0.14);
+  --warning: #e0b25a;
+  --warning-soft: rgba(224, 178, 90, 0.14);
+  --error: #ff8a80;
+  --error-soft: rgba(255, 138, 128, 0.14);
+  --error-border: rgba(255, 138, 128, 0.32);
+
+  --shadow-color: rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 12px 34px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 24px 70px rgba(0, 0, 0, 0.5);
+  --overlay-backdrop: rgba(5, 7, 10, 0.68);
+
+  --grid-line: rgba(132, 169, 140, 0.035);
+  --grid-line-strong: rgba(132, 169, 140, 0.06);
+
+  --chatzo-sent-bubble: var(--message-sent);
+  --chatzo-sent-text: var(--message-sent-text);
+}
+
+/* =========================================================
+   Dark identity — component alignment
+   Keeps Mint for indicators, Terracotta for primary actions,
+   Forest Green for surfaces and Graphite for the conversation.
+   ========================================================= */
+
+/* Brand mark: forest tile with the terracotta CHATZO logo. */
+[data-theme="dark"] .brand-mark,
+[data-theme="dark"] .settings-brand .brand-mark {
+  background: linear-gradient(140deg, var(--deep-green), var(--forest-green));
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-color);
+}
+
+/* Primary actions use Terracotta — never Mint as a large button fill. */
+[data-theme="dark"] .new-chat,
+[data-theme="dark"] .send-btn,
+[data-theme="dark"] .btn-primary,
+[data-theme="dark"] .auth-submit,
+[data-theme="dark"] .room-create-btn,
+[data-theme="dark"] .contact-message-btn {
+  background: var(--message-sent);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(232, 93, 74, 0.24);
+}
+
+[data-theme="dark"] .new-chat:hover,
+[data-theme="dark"] .btn-primary:hover:not(:disabled),
+[data-theme="dark"] .room-create-btn:hover:not(:disabled) {
+  background: #d94f3d;
+  box-shadow: 0 9px 22px rgba(232, 93, 74, 0.32);
+}
+
+[data-theme="dark"] .send-btn:disabled {
+  background: var(--message-sent);
+  color: #ffffff;
+}
+
+/* Avatars keep white initials on forest/deep-green tiles. */
+[data-theme="dark"] .profile-avatar,
+[data-theme="dark"] .avatar-preview,
+[data-theme="dark"] .footer-avatar {
+  background: linear-gradient(145deg, var(--deep-green), var(--forest-green));
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-color);
+}
+
+/* Rail navigation */
+[data-theme="dark"] .rail-btn:hover,
+[data-theme="dark"] .rail-profile:hover {
+  background: var(--hover-bg);
+  color: var(--sage-green);
+}
+
+[data-theme="dark"] .rail-btn.active {
+  background: var(--selected-bg);
+  color: var(--mint-accent);
+  border-left-color: var(--mint-accent);
+}
+
+[data-theme="dark"] .nav-dot {
+  border-color: var(--forest-green);
+}
+
+/* Sidebar navigation */
+[data-theme="dark"] .search-box {
+  background: var(--secondary-sidebar, var(--sidebar-surface));
+  border-color: var(--border-color);
+}
+
+[data-theme="dark"] .search-box:focus-within {
+  border-color: var(--sage-green);
+  box-shadow: 0 0 0 3px rgba(132, 169, 140, 0.18);
+}
+
+[data-theme="dark"] .chat-item:hover {
+  background: var(--hover-bg);
+}
+
+[data-theme="dark"] .chat-item.selected {
+  background: var(--selected-bg);
+  border-color: var(--border-color);
+}
+
+[data-theme="dark"] .filter.active {
+  background: var(--selected-bg);
+  border-color: var(--border-color);
+  color: var(--mint-accent);
+}
+
+[data-theme="dark"] .count-pill {
+  color: var(--mint-accent);
+  background: var(--accent-soft);
+}
+
+[data-theme="dark"] .unread {
+  color: #0b2a20;
+}
+
+[data-theme="dark"] .sidebar-footer {
+  border-top-color: var(--border-color);
+}
+
+/* Online / active status */
+[data-theme="dark"] .status-live,
+[data-theme="dark"] .avatar i.online,
+[data-theme="dark"] .sync-indicator {
+  background: var(--mint-accent);
+  box-shadow: 0 0 8px rgba(132, 252, 196, 0.45);
+}
+
+/* Header */
+[data-theme="dark"] .conversation-header {
+  border-bottom-color: var(--border-color);
+}
+
+[data-theme="dark"] .conversation-header .icon-btn {
+  background: var(--secondary-sidebar, var(--sidebar-surface));
+  border-color: var(--border-color);
+  color: var(--sage-green);
+}
+
+[data-theme="dark"] .conversation-header .icon-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--border-color);
+  color: var(--mint-accent);
+}
+
+/* Conversation */
+[data-theme="dark"] .messages-area {
+  background: var(--chat-surface);
+  background-image: none;
+}
+
+[data-theme="dark"] .message-author {
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .message-row.mine .message-meta,
+[data-theme="dark"] .message-row.mine .message-meta .read-check {
+  color: #ffffff;
+}
+
+[data-theme="dark"] .message-row.mine .message-status {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="dark"] .typing-bubble {
+  background: var(--message-received);
+  border-color: var(--message-received-border);
+}
+
+/* Composer */
+[data-theme="dark"] .composer-wrap {
+  background: var(--composer-bg);
+  border-top: 1px solid var(--border-color);
+}
+
+[data-theme="dark"] .composer {
+  background: var(--composer-bg);
+  border-color: var(--border-color);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+[data-theme="dark"] .composer:focus-within {
+  border-color: var(--sage-green);
+  box-shadow: 0 0 0 3px rgba(132, 169, 140, 0.18),
+    0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+[data-theme="dark"] .composer-tool:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--mint-accent);
+}
+
+[data-theme="dark"] .composer-hint {
+  color: var(--text-secondary);
+}
+
+/* Right information panel */
+[data-theme="dark"] .details-panel {
+  background: var(--sidebar-bg);
+  border-left-color: var(--border-color);
+}
+
+[data-theme="dark"] .details-block .chat-item {
+  background: var(--sidebar-surface);
+  border-color: var(--border-muted);
+  border-radius: 11px;
+  margin: 5px 0;
+  padding: 9px 8px;
+}
+
+[data-theme="dark"] .details-block .chat-item:hover {
+  background: var(--hover-bg);
+  border-color: var(--border-color);
+}
+
+/* Message menus */
+[data-theme="dark"] .message-more-button {
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .message-more-button:hover,
+[data-theme="dark"] .message-more-button[aria-expanded="true"] {
+  background: var(--secondary-sidebar, var(--sidebar-surface));
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .message-actions-menu {
+  background: var(--bg-surface);
+  border-color: var(--border-color);
+}
+
+[data-theme="dark"] .message-actions-menu button:hover {
+  background: var(--hover-bg);
+}
+
+/* Pinned message banner */
+[data-theme="dark"] .messages-area .pinned-message-banner {
+  background: var(--secondary-sidebar, var(--sidebar-surface));
+  border-color: var(--border-color);
+  border-left-color: var(--message-sent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+/* Deleted placeholders stay readable and never inherit Terracotta. */
+[data-theme="dark"] .deleted-bubble {
+  background: var(--bg-surface) !important;
+  color: var(--text-secondary) !important;
+  border-color: var(--border-muted) !important;
+  box-shadow: none !important;
+}
+
+/* Modals */
+[data-theme="dark"] .room-modal {
+  background: var(--sidebar-bg);
+  border-color: var(--border-color);
+}
+
+[data-theme="dark"] .room-field input,
+[data-theme="dark"] .room-field textarea {
+  background: var(--bg-surface);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+/* Settings */
+[data-theme="dark"] .settings-container {
+  background: var(--bg-surface);
+  border-color: var(--border-color);
+}
+
+[data-theme="dark"] .settings-sidebar {
+  background: var(--sidebar-bg);
+  border-right-color: var(--border-color);
+}
+
+[data-theme="dark"] .settings-content {
+  background: var(--bg-primary);
+}
+
+[data-theme="dark"] .settings-item.active {
+  background: var(--selected-bg);
+  border-color: var(--border-color);
+  color: var(--mint-accent);
+  box-shadow: inset 3px 0 0 var(--mint-accent);
+}
+
+[data-theme="dark"] .settings-item.active .item-icon {
+  background: var(--mint-accent);
+  border-color: var(--mint-accent);
+  color: #0b2a20;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .section-card {
+  background: var(--bg-surface);
+  border-color: var(--border-color);
+}
+
+[data-theme="dark"] .content-footer {
+  background: var(--bg-surface);
+  border-top-color: var(--border-color);
+}
+
+[data-theme="dark"] .footer-signout {
+  background: var(--secondary-sidebar, var(--sidebar-surface));
+  border-color: var(--border-color);
+  color: var(--text-secondary);
+}
